@@ -583,13 +583,29 @@ fn static_lib_name(suffix: &str) -> String {
   }
 }
 
+/// Where the prebuilt static library comes from.
+///
+/// oam_v8 has no default prebuilt origin: upstream rusty_v8 fell back to
+/// https://github.com/denoland/rusty_v8/releases/download, and oam_v8 does
+/// not fetch from any host the build was not told about. A build that does
+/// not set `V8_FROM_SOURCE` must name its prebuilt with one of:
+///
+/// * `RUSTY_V8_ARCHIVE` -- a local path or URL of the static library
+///   archive itself (used as-is);
+/// * `RUSTY_V8_MIRROR` -- a base URL laid out like a rusty_v8 release
+///   (`{base}/v{version}/{lib}.gz`).
 fn static_lib_url() -> String {
   if let Ok(custom_archive) = env::var("RUSTY_V8_ARCHIVE") {
     return custom_archive;
   }
-  let default_base = "https://github.com/denoland/rusty_v8/releases/download";
-  let base =
-    env::var("RUSTY_V8_MIRROR").unwrap_or_else(|_| default_base.into());
+  let Ok(base) = env::var("RUSTY_V8_MIRROR") else {
+    panic!(
+      "oam_v8 has no default prebuilt origin: set RUSTY_V8_ARCHIVE (a path \
+       or URL of the prebuilt static library) or RUSTY_V8_MIRROR (a base URL \
+       laid out like a rusty_v8 release: {{base}}/v{{version}}/{{lib}}.gz), or \
+       build V8 from source with V8_FROM_SOURCE=1"
+    );
+  };
   let version = env::var("CARGO_PKG_VERSION").unwrap();
   let target = env::var("TARGET").unwrap();
   let profile = prebuilt_profile();
@@ -866,10 +882,24 @@ fn print_prebuilt_src_binding_path() {
 
   let src_binding_path = get_dirs().root.join("gen").join(name.clone());
 
+  // The generated binding is fetched only from RUSTY_V8_MIRROR; there is no
+  // default origin. Without a mirror, a copy already under gen/ is used --
+  // upstream's crates.io package shipped those, but this repository's gen/
+  // is empty, so a build with neither RUSTY_V8_MIRROR nor
+  // RUSTY_V8_SRC_BINDING_PATH stops here. RUSTY_V8_ARCHIVE names only the
+  // static library, never the binding.
   if let Ok(base) = env::var("RUSTY_V8_MIRROR") {
     let version = env::var("CARGO_PKG_VERSION").unwrap();
     let url = format!("{base}/v{version}/{name}");
     download_file(&url, &src_binding_path);
+  } else if !src_binding_path.exists() {
+    panic!(
+      "oam_v8 has no default prebuilt origin and {} does not exist: set \
+       RUSTY_V8_MIRROR (a base URL laid out like a rusty_v8 release, which \
+       also serves {name}) or RUSTY_V8_SRC_BINDING_PATH (a local copy of \
+       it), or build V8 from source with V8_FROM_SOURCE=1",
+      src_binding_path.display()
+    );
   }
 
   println!(
