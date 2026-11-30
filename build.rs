@@ -70,7 +70,7 @@ fn main() {
 
   // Early exit
   if is_cargo_doc || is_rls {
-    print_prebuilt_src_binding_path();
+    print_prebuilt_src_binding_path(true);
     return;
   }
 
@@ -118,7 +118,7 @@ fn main() {
     return;
   }
 
-  print_prebuilt_src_binding_path();
+  print_prebuilt_src_binding_path(false);
 
   download_static_lib_binaries();
 }
@@ -869,7 +869,11 @@ fn print_link_flags() {
   }
 }
 
-fn print_prebuilt_src_binding_path() {
+// `docs_or_rls` is set on the DOCS_RS / RLS early exit, which returns before
+// the V8_FROM_SOURCE branch: there the binding must come from a mirror or a
+// local copy even when V8_FROM_SOURCE is set, so the panic must not suggest it.
+// A plain V8_FROM_SOURCE build returns before calling this at all.
+fn print_prebuilt_src_binding_path(docs_or_rls: bool) {
   if let Ok(binding) = env::var("RUSTY_V8_SRC_BINDING_PATH") {
     println!("cargo:rustc-env=RUSTY_V8_SRC_BINDING_PATH={binding}");
     return;
@@ -893,11 +897,17 @@ fn print_prebuilt_src_binding_path() {
     let url = format!("{base}/v{version}/{name}");
     download_file(&url, &src_binding_path);
   } else if !src_binding_path.exists() {
+    let alternative = if docs_or_rls {
+      "; docs.rs (DOCS_RS) and RLS builds never build V8, so V8_FROM_SOURCE \
+       does not help on this path"
+    } else {
+      ", or build V8 from source with V8_FROM_SOURCE=1"
+    };
     panic!(
       "oam_v8 has no default prebuilt origin and {} does not exist: set \
        RUSTY_V8_MIRROR (a base URL laid out like a rusty_v8 release, which \
        also serves {name}) or RUSTY_V8_SRC_BINDING_PATH (a local copy of \
-       it), or build V8 from source with V8_FROM_SOURCE=1",
+       it){alternative}",
       src_binding_path.display()
     );
   }
