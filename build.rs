@@ -54,6 +54,10 @@ fn main() {
     println!("cargo:rerun-if-env-changed={env}");
   }
 
+  // Before any early exit: every build path (prebuilt, V8_FROM_SOURCE,
+  // trybuild, docs.rs / RLS) publishes the ICU metadata.
+  print_icu_metadata();
+
   // Detect if trybuild tests are being compiled.
   let is_trybuild = env::var_os("OAM_V8_TRYBUILD").is_some();
 
@@ -867,6 +871,68 @@ fn print_link_flags() {
       println!("cargo:rustc-link-lib=dylib=msvcprt");
     }
   }
+}
+
+/// Publishes the ICU and Unicode versions of the ICU this crate builds and
+/// links as build-script metadata (`links = "oam_v8"`): a dependent's build
+/// script reads them as `DEP_OAM_V8_ICU_VERSION` and
+/// `DEP_OAM_V8_UNICODE_VERSION`. The values are ICU's own `U_ICU_VERSION`
+/// (unicode/uvernum.h) and `U_UNICODE_VERSION` (unicode/uchar.h) strings from
+/// the third_party/icu checkout V8 is built against, e.g. "77.1" and "16.0".
+/// A checkout without that submodule panics: there is nothing to read, and a
+/// guessed version would be a fabricated one.
+fn print_icu_metadata() {
+  let unicode_dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap())
+    .join("third_party")
+    .join("icu")
+    .join("source")
+    .join("common")
+    .join("unicode");
+  for (key, header, define) in [
+    ("icu_version", "uvernum.h", "U_ICU_VERSION"),
+    ("unicode_version", "uchar.h", "U_UNICODE_VERSION"),
+  ] {
+    let path = unicode_dir.join(header);
+    println!("cargo:rerun-if-changed={}", path.display());
+    let text = fs::read_to_string(&path).unwrap_or_else(|e| {
+      panic!(
+        "oam_v8: cannot read {} ({e}) to publish {define}: the third_party/icu \
+         submodule is not checked out (git submodule update --init \
+         third_party/icu)",
+        path.display()
+      )
+    });
+    let version = header_string_define(&text, define).unwrap_or_else(|| {
+      panic!(
+        "oam_v8: {} has no `#define {define} \"<major>.<minor>\"`",
+        path.display()
+      )
+    });
+    println!("cargo:{key}={version}");
+  }
+}
+
+/// The value of `#define <name> "<x.y>"` in `text`, if there is exactly one
+/// such line and its value is dot-separated decimal numbers.
+fn header_string_define(text: &str, name: &str) -> Option<String> {
+  let mut found = text.lines().filter_map(|line| {
+    let rest = line.trim_start().strip_prefix('#')?.trim_start();
+    let rest = rest.strip_prefix("define")?;
+    let rest = rest.strip_prefix(|c: char| c == ' ' || c == '\t')?;
+    let rest = rest.trim_start().strip_prefix(name)?;
+    let value = rest.strip_prefix(|c: char| c == ' ' || c == '\t')?.trim();
+    let value = value.strip_prefix('"')?.strip_suffix('"')?;
+    Some(value.to_string())
+  });
+  let value = found.next()?;
+  if found.next().is_some() {
+    return None;
+  }
+  let numeric = value.contains('.')
+    && value
+      .split('.')
+      .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+  numeric.then_some(value)
 }
 
 // `docs_or_rls` is set on the DOCS_RS / RLS early exit, which returns before

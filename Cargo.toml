@@ -8,6 +8,9 @@ license = "MIT"
 edition = "2024"
 repository = "https://github.com/YawLabs/oam_v8"
 publish = false
+# Build-script metadata for dependents (DEP_OAM_V8_ICU_VERSION and
+# DEP_OAM_V8_UNICODE_VERSION, read from third_party/icu's headers).
+links = "oam_v8"
 exclude = [
   # To keep the package under the 10mb limit imposed by crates.io we exclude
   # a lot of files that are not needed for the build.

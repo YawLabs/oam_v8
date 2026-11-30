@@ -49,6 +49,14 @@ the Rust bindings to V8 written by the Deno authors. It is a plain repository
    instead of `-rusty`; it only reaches libraries built from source here --
    the v150.0.0 prebuilts on the YawLabs/rusty_v8 mirror are upstream's and
    still report `-rusty`.
+4. Build-script metadata: `links = "oam_v8"`, and the build script emits
+   `cargo:icu_version` / `cargo:unicode_version` on every build path, read
+   from `U_ICU_VERSION` (third_party/icu/source/common/unicode/uvernum.h) and
+   `U_UNICODE_VERSION` (.../unicode/uchar.h). A direct dependent's build
+   script reads them as `DEP_OAM_V8_ICU_VERSION` / `DEP_OAM_V8_UNICODE_VERSION`
+   (oam's `process.versions.icu` / `unicode`). The `third_party/icu`
+   submodule must therefore be checked out even for a prebuilt build; without
+   it the build script panics instead of guessing.
 
 ## Submodules: v8 and build come from YawLabs
 
