@@ -11,7 +11,9 @@ the Rust bindings to V8 written by the Deno authors. It is a plain repository
 * Version: tag `v150.0.0`, commit `7e2d4a2ed643a67e5b49d48e56aea66341e9dd15`.
 * The import commit's tree is identical to that commit's tree
   (`6f0ea45dd9fa08cd23fbf21e2e0b45e27c30b842`). Submodules are recorded as
-  gitlinks at the pinned commits; no submodule contents are vendored.
+  gitlinks at the pinned commits; no submodule contents are vendored. (The
+  `v8` and `build` gitlinks were moved afterwards to tree-identical YawLabs
+  commits; see "Submodules" below.)
 * License: MIT, Copyright the Deno authors. `LICENSE` is kept as-is, and so
   are the per-file copyright headers and the package `authors`. Changes made
   here are released under the same license.
@@ -45,21 +47,40 @@ the Rust bindings to V8 written by the Deno authors. It is a plain repository
    the v150.0.0 prebuilts on the YawLabs/rusty_v8 mirror are upstream's and
    still report `-rusty`.
 
-## Submodules still point at Deno's forks
+## Submodules: v8 and build come from YawLabs
 
-`.gitmodules` still names `https://github.com/denoland/v8.git` (`v8`) and
-`https://github.com/denoland/chromium_build.git` (`build`), pinned at the same
-commits upstream v150.0.0 pins. They are not re-pointed yet because their
-replacements, YawLabs/v8 and YawLabs/chromium_build (Phase 1), do not exist.
-The other submodules are Chromium / LLVM / third-party upstreams and are not
-Deno's.
+Upstream v150.0.0 pins Deno's forks for two submodules. Here they point at
+YawLabs copies whose trees are identical to those pins, so the source a build
+sees is unchanged:
+
+| path    | repository (branch)                                       | commit       | tree         | == upstream pin |
+|---------|-----------------------------------------------------------|--------------|--------------|-----------------|
+| `v8`    | https://github.com/YawLabs/v8.git (`oam/15.0.245.2`)      | `fc58aa36fdde605f33fedd11ee0ef17eeab84861` | `ff06e1a909291763a6f8526b44079551f037246a` | denoland/v8 `ac1e23989121713ca642f6650b34deff7b686896` |
+| `build` | https://github.com/YawLabs/chromium_build.git (`oam/v150.0.0`) | `b0b840cc6cf2648f15f8a6f7849f983811f843d4` | `1bf3b4f1de7e5e27e5934b71a0a4f0e819507b39` | denoland/chromium_build `2aeedfc1aae7eca3852cfe921657bc62330baaf9` |
+
+YawLabs/v8 is upstream V8 15.0.245.2 plus Deno's four patches, imported as
+plain commits; YawLabs/chromium_build is a plain copy. Tree equality was
+checked by fetching each commit (depth 1) into a scratch repository and
+comparing `git rev-parse <sha>^{tree}` for both sides.
+
+**Both repositories are private for now.** `git submodule update --init` (and
+any cargo git dependency on this crate, which fetches submodules
+recursively) needs GitHub credentials that can read YawLabs/v8 and
+YawLabs/chromium_build -- e.g. `gh auth setup-git`, or a credential helper /
+SSH key on each build host; for cargo also `[net] git-fetch-with-cli = true`
+so it uses git's credentials. Without them the clone fails on these two
+submodules.
+
+The other 18 submodules are Chromium / LLVM / third-party upstreams
+(chromium.googlesource.com, GitHub) and are not Deno's.
 
 ## Plan
 
-* Phase 1: create YawLabs/v8 and YawLabs/chromium_build from the commits
-  pinned here, then re-point the `v8` and `build` submodules at them.
-* Phase 2 (this repository): the import plus the changes above; remove what
-  is left of the build graph's dependence on Deno-operated infrastructure.
+* Phase 1 (done): YawLabs/v8 and YawLabs/chromium_build, tree-identical to
+  the commits upstream pinned.
+* Phase 2 (this repository): the import plus the changes above, with the
+  `v8` and `build` submodules re-pointed at the Phase 1 repositories. No part
+  of the build graph fetches from Deno-operated infrastructure any more.
 * Later: build and publish oam_v8's own prebuilts (static library plus
   generated bindings) so a from-source build and the prebuilt agree, then
   move oam from `v8 = "150"` to this crate.
@@ -75,10 +96,9 @@ Deno's.
 Deno references left after the import, as of this commit. "Build graph" means
 a consumer's or a from-source build reaches it.
 
-Build graph, waiting on Phase 1:
-
-* `.gitmodules:3` -- `v8` -> `https://github.com/denoland/v8.git`.
-* `.gitmodules:6` -- `build` -> `https://github.com/denoland/chromium_build.git`.
+Build graph: no Deno-operated URL is left. (`.gitmodules` `v8` and `build`
+now point at YawLabs; see "Submodules" above. Those repositories are private,
+so fetching them needs GitHub credentials.)
 
 Build graph, deferred (names only, no Deno dependency):
 
@@ -145,3 +165,59 @@ Other notes:
 * `Dockerfile` downloads sccache from `github.com/mozilla/sccache` and
   `Cross.toml` names a `cross-rusty_v8` image: not Deno's, but both are
   outside oam's build and still carry upstream's naming.
+
+## oam-side changes for the switch (not done; oam work for later)
+
+Findings from the Phase 2 review that live in oam, not here. Each must land
+in oam before (or with) `v8 = { package = "oam_v8", ... }`. Line numbers are
+oam's at the time of the review.
+
+* `crates/oam_engine/build.rs:85-106,193-208` (high) -- the ICU/Unicode
+  probe looks up `name = "v8"` in Cargo.lock and the crate under
+  `$CARGO_HOME/registry/src/*`; a git `oam_v8` is neither, so every
+  oam_engine build panics. Fix: give oam_v8 `links = "oam_v8"` and have its
+  build.rs print `cargo:root=` (or the ICU/Unicode versions); read
+  `DEP_OAM_V8_*` in oam_engine and keep the "do not hardcode" panic.
+* `scripts/lib/v8-mirror.sh:74,339,358,402` and `release-local.sh:1438,1472`
+  (high) -- `v8_locked_version` matches only `name = "v8"`;
+  `v8_build_outputs` globs `build/v8/*` / `build/v8-*`; `cargo clean -p v8`
+  stops matching. Accept `oam_v8` (refuse a lock that has both), glob
+  `build/oam_v8*`, `cargo clean -p oam_v8`; repoint comment line refs
+  (:87,:129,:138, `.cargo/config.toml:102`). Callers: ci-local.sh:508,
+  build-remote.sh:132,142, release-local.sh:942,1433,
+  v8-asset-digests.sh:39.
+* `about.toml:39` (high) -- `private = { ignore = true }` drops crates with
+  `publish = false`, so cargo-about would drop oam_v8 and its MIT notice
+  from THIRD_PARTY_LICENSES.md. Fix here (drop `publish = false`) or in oam's
+  about config; regenerate and confirm an `oam_v8 150.0.0` entry with the
+  Deno-authors MIT text; add a ci-local.sh assertion that the binding crate
+  is listed; reword NOTICE:15,219,288 ("the `v8` crate").
+* oam `Cargo.toml:37` (high) -- a git dependency makes cargo clone all 20
+  submodules recursively (multi-GB, googlesource-dependent) on every fresh
+  CARGO_HOME, though a prebuilt build needs none of them. Depend on a
+  "packaged" tag whose tree is the `cargo package` output (no gitlinks, the
+  needed `third_party/icu` headers in-tree), or on a private registry.
+* `.cargo/config.toml:136` (high) -- with oam_v8 (and its submodules)
+  private, every build host and every outside contributor needs GitHub
+  credentials; private release assets would 404 for build.rs's downloader
+  and `v8_seed_verified`'s unauthenticated curl (v8-mirror.sh:279). Make the
+  repositories (and prebuilt assets) public before oam points at them, or
+  add `[net] git-fetch-with-cli = true`, provision read-only credentials on
+  all three hosts out of band, and add auth to the seed path.
+* `scripts/test-scripts.sh:1750,1886-1887,1924-1925,8197,8200` (medium) --
+  fixtures hardcode `name = "v8"`, `registry/src/.../v8-$VER/gen`,
+  `build/v8/<hash>/run` and "cargo clean -p v8"; update with the
+  v8-mirror.sh change (binding under `git/checkouts/oam_v8-<hash>/<rev>/gen`).
+* `crates/oam_engine/src/node_ops.rs:96` (low) -- `process.versions.v8`
+  stays `15.0.245.2-rusty` until oam links a fork-built prebuilt; then it
+  becomes `-oam` and `v8.cachedDataVersionTag()` changes once. Then: update
+  docs/node-divergences.md:177, add a CHANGELOG note, repoint
+  `RUSTY_V8_MIRROR`, regenerate `.cargo/rusty_v8-assets.sha256`, and
+  redesign v8-asset-digests.sh's denoland/rusty_v8 cross-check (:17-18,:62).
+  Keep the package version at 150.0.0 (no `+oam`): it is in every mirror
+  URL.
+* Docs/messages (low) -- oam `Cargo.toml:31-36`, `.cargo/config.toml:100-130`,
+  `ci-local.sh:680`, `release-local.sh:938`,
+  `docs/design/app-startup-snapshot.md:21` describe crates.io rusty_v8, the
+  registry layout and `cargo update -p v8`; rewrite for oam_v8
+  (`cargo update -p oam_v8`).
