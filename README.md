@@ -1,6 +1,12 @@
 # Rusty V8 Binding
 
-V8 Version: 15.0.245.2
+V8 Version: 15.0.245.89
+
+This is oam_v8, oam's hard fork of rusty_v8; see FORK.md for what changed.
+V8 15.0.245.89 is 15.0.245.2 (upstream rusty_v8 v150.0.0's V8) plus 180
+upstream backports, mostly security fixes, with Deno's four V8 patches
+unchanged. Prebuilt static libraries are published as releases of
+https://github.com/YawLabs/oam_v8.
 
 [![ci](https://github.com/denoland/rusty_v8/workflows/ci/badge.svg?branch=main)](https://github.com/denoland/rusty_v8/actions)
 [![crates](https://img.shields.io/crates/v/v8.svg)](https://crates.io/crates/v8)

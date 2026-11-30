@@ -71,29 +71,35 @@ the Rust bindings to V8 written by the Deno authors. It is a plain repository
 ## Submodules: v8 and build come from YawLabs
 
 Upstream v150.0.0 pins Deno's forks for two submodules. Here they point at
-YawLabs copies whose trees are identical to those pins, so the source a build
-sees is unchanged:
+YawLabs repositories:
 
-| path    | repository (branch)                                       | commit       | tree         | == upstream pin |
-|---------|-----------------------------------------------------------|--------------|--------------|-----------------|
-| `v8`    | https://github.com/YawLabs/v8.git (`oam/15.0.245.2`)      | `fc58aa36fdde605f33fedd11ee0ef17eeab84861` | `ff06e1a909291763a6f8526b44079551f037246a` | denoland/v8 `ac1e23989121713ca642f6650b34deff7b686896` |
-| `build` | https://github.com/YawLabs/chromium_build.git (`oam/v150.0.0`) | `b0b840cc6cf2648f15f8a6f7849f983811f843d4` | `1bf3b4f1de7e5e27e5934b71a0a4f0e819507b39` | denoland/chromium_build `2aeedfc1aae7eca3852cfe921657bc62330baaf9` |
+| path    | repository (branch)                                       | commit       | tree         | based on |
+|---------|-----------------------------------------------------------|--------------|--------------|----------|
+| `v8`    | https://github.com/YawLabs/v8.git (`oam/15.0.245.89`)     | `67b351d4834a5d0826801c6f906a49676c9e8493` | `46a857abaa75ce72c1e348c19f8ad146d739712d` | V8 15.0.245.89 + Deno's four patches |
+| `build` | https://github.com/YawLabs/chromium_build.git (`oam/v150.0.0`) | `b0b840cc6cf2648f15f8a6f7849f983811f843d4` | `1bf3b4f1de7e5e27e5934b71a0a4f0e819507b39` | tree-identical to denoland/chromium_build `2aeedfc1aae7eca3852cfe921657bc62330baaf9` |
 
-YawLabs/v8 is upstream V8 15.0.245.2 plus Deno's four patches, imported as
-plain commits; YawLabs/chromium_build is a plain copy. Tree equality was
-checked by fetching each commit (depth 1) into a scratch repository and
-comparing `git rev-parse <sha>^{tree}` for both sides.
+**V8 15.0.245.89.** Upstream v150.0.0 pins V8 15.0.245.2 (denoland/v8
+`ac1e23989121713ca642f6650b34deff7b686896`). The first YawLabs/v8 import,
+branch `oam/15.0.245.2` (`fc58aa36fdde605f33fedd11ee0ef17eeab84861`, tree
+`ff06e1a909291763a6f8526b44079551f037246a`), was tree-identical to that pin:
+upstream V8 15.0.245.2 plus Deno's four patches as plain commits. The pin is
+now `oam/15.0.245.89`: upstream V8 15.0.245.89, i.e. 15.0.245.2 plus 180
+upstream backports (mostly security fixes), with the same four Deno patches
+on top, unchanged (identical patch-id
+`2ae1a635209dcbe4088ed1f0341b5473ca148808`). V8 15.0.245.89's DEPS moves
+nothing the other submodules here provide, so they stay at upstream
+v150.0.0's pins. YawLabs/chromium_build is a plain copy; its tree equality
+was checked by fetching both commits (depth 1) into a scratch repository and
+comparing `git rev-parse <sha>^{tree}`.
 
-**Both repositories are private for now.** `git submodule update --init` (and
-any cargo git dependency on this crate, which fetches submodules
-recursively) needs GitHub credentials that can read YawLabs/v8 and
-YawLabs/chromium_build -- e.g. `gh auth setup-git`, or a credential helper /
-SSH key on each build host; for cargo also `[net] git-fetch-with-cli = true`
-so it uses git's credentials. Without them the clone fails on these two
-submodules.
+The other 18 submodules are YawLabs mirrors of the Chromium / LLVM /
+third-party upstreams rusty_v8 v150.0.0 pins, at the same commits.
 
-The other 18 submodules are Chromium / LLVM / third-party upstreams
-(chromium.googlesource.com, GitHub) and are not Deno's.
+All 20 submodule repositories, and this one, are public: a recursive clone
+(or a cargo git dependency on this crate) needs no GitHub credentials.
+
+Prebuilt static libraries and generated bindings are published as releases
+of this repository (YawLabs/oam_v8), tagged `v<package version>`.
 
 ## Plan
 
@@ -118,8 +124,8 @@ Deno references left after the import, as of this commit. "Build graph" means
 a consumer's or a from-source build reaches it.
 
 Build graph: no Deno-operated URL is left. (`.gitmodules` `v8` and `build`
-now point at YawLabs; see "Submodules" above. Those repositories are private,
-so fetching them needs GitHub credentials.)
+now point at YawLabs; see "Submodules" above. Those repositories are
+public.)
 
 Build graph, deferred (names only, no Deno dependency):
 
@@ -218,13 +224,11 @@ oam's at the time of the review.
   CARGO_HOME, though a prebuilt build needs none of them. Depend on a
   "packaged" tag whose tree is the `cargo package` output (no gitlinks, the
   needed `third_party/icu` headers in-tree), or on a private registry.
-* `.cargo/config.toml:136` (high) -- with oam_v8 (and its submodules)
-  private, every build host and every outside contributor needs GitHub
-  credentials; private release assets would 404 for build.rs's downloader
-  and `v8_seed_verified`'s unauthenticated curl (v8-mirror.sh:279). Make the
-  repositories (and prebuilt assets) public before oam points at them, or
-  add `[net] git-fetch-with-cli = true`, provision read-only credentials on
-  all three hosts out of band, and add auth to the seed path.
+* `.cargo/config.toml:136` (high) -- resolved by making oam_v8, its
+  submodule repositories and its release assets public: build.rs's
+  downloader and `v8_seed_verified`'s unauthenticated curl
+  (v8-mirror.sh:279) need no credentials. Repoint `RUSTY_V8_MIRROR` at this
+  repository's releases once the assets are up.
 * `scripts/test-scripts.sh:1750,1886-1887,1924-1925,8197,8200` (medium) --
   fixtures hardcode `name = "v8"`, `registry/src/.../v8-$VER/gen`,
   `build/v8/<hash>/run` and "cargo clean -p v8"; update with the

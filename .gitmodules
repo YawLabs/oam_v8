@@ -1,7 +1,7 @@
 [submodule "v8"]
 	path = v8
 	url = https://github.com/YawLabs/v8.git
-	branch = oam/15.0.245.2
+	branch = oam/15.0.245.89
 [submodule "build"]
 	path = build
 	url = https://github.com/YawLabs/chromium_build.git
