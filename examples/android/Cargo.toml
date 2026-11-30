@@ -1,11 +1,11 @@
 [package]
 name = "fractal"
 version = "0.0.0"
-description = "rusty_v8 android example"
+description = "oam_v8 android example"
 authors = ["the Deno authors"]
 license = "MIT"
 edition = "2021"
-repository = "https://github.com/denoland/rusty_v8"
+repository = "https://github.com/YawLabs/oam_v8"
 publish = false
 
 [lib]
@@ -13,7 +13,7 @@ path = "lib.rs"
 crate-type = ["cdylib"]
 
 [target.'cfg(target_os = "android")'.dependencies]
-v8 = { path = "../../" }
+v8 = { package = "oam_v8", path = "../../" }
 winit = "0.26"
 pixels = "0.8.0"
 ndk = "0.3.0"

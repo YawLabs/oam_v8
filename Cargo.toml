@@ -1,12 +1,13 @@
 [package]
-name = "v8"
+name = "oam_v8"
 version = "150.0.0"
-description = "Rust bindings to V8"
+description = "Rust bindings to V8: oam's hard fork of rusty_v8 (the Deno authors' v8 crate)"
 readme = "README.md"
 authors = ["the Deno authors"]
 license = "MIT"
 edition = "2024"
-repository = "https://github.com/denoland/rusty_v8"
+repository = "https://github.com/YawLabs/oam_v8"
+publish = false
 exclude = [
   # To keep the package under the 10mb limit imposed by crates.io we exclude
   # a lot of files that are not needed for the build.
@@ -92,6 +93,12 @@ exclude = [
   "!v8/tools/snapshot/asm_to_inline_asm.py",
   "!v8/tools/testrunner/utils/dump_build_config.py",
 ]
+
+[lib]
+# The library target keeps upstream's name so dependents keep writing
+# `use v8::...`; only the package is renamed (depend on it as
+# `v8 = { package = "oam_v8", ... }`).
+name = "v8"
 
 [profile.dev]
 # rusty_v8 may miscompile at opt-level=0.
