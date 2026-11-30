@@ -192,7 +192,7 @@ pub trait ValueDeserializerImpl {
     _value_deserializer: &dyn ValueDeserializerHelper,
   ) -> Option<Local<'s, Object>> {
     let msg =
-      String::new(scope, "ValueDeserializer: read_host_object not implemented")
+      String::new(scope, "Deno deserializer: read_host_object not implemented")
         .unwrap();
     let exc = Exception::error(scope, msg);
     scope.throw_exception(exc);
@@ -206,7 +206,7 @@ pub trait ValueDeserializerImpl {
   ) -> Option<Local<'s, SharedArrayBuffer>> {
     let msg = String::new(
       scope,
-      "ValueDeserializer: get_shared_array_buffer_from_id not implemented",
+      "Deno deserializer: get_shared_array_buffer_from_id not implemented",
     )
     .unwrap();
     let exc = Exception::error(scope, msg);
@@ -221,7 +221,7 @@ pub trait ValueDeserializerImpl {
   ) -> Option<Local<'s, WasmModuleObject>> {
     let msg = String::new(
       scope,
-      "ValueDeserializer: get_wasm_module_from_id not implemented",
+      "Deno deserializer: get_wasm_module_from_id not implemented",
     )
     .unwrap();
     let exc = Exception::error(scope, msg);

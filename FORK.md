@@ -69,10 +69,6 @@ Deno's.
 * `DENO_TRYBUILD` -> `OAM_V8_TRYBUILD` (`build.rs`, `tests/test_ui.rs`): the
   variable `tests/test_ui.rs` sets so the nested trybuild compiles link
   instead of rebuilding V8.
-* The default `ValueSerializerImpl` / `ValueDeserializerImpl` error messages
-  thrown into JS said `Deno serializer:` / `Deno deserializer:`; they now say
-  `ValueSerializer:` / `ValueDeserializer:` (`src/value_serializer.rs`,
-  `src/value_deserializer.rs`).
 
 ## Remaining
 
@@ -121,6 +117,15 @@ Attribution, kept as-is:
   and the `Copyright ... the Deno authors` headers in `.rustfmt.toml`,
   `BUILD.gn`, `build.rs`, `src/`, `examples/`, `tests/`,
   `src/deno_inspector/BUILD.gn`.
+
+Runtime-visible strings, kept as upstream wrote them (faithful import):
+
+* `src/value_serializer.rs:293,307,329` and
+  `src/value_deserializer.rs:195,209,224` -- the default
+  `ValueSerializerImpl` / `ValueDeserializerImpl` methods throw errors into
+  JS whose messages start `Deno serializer:` / `Deno deserializer:`. They are
+  not a dependency on Deno, oam does not match on them, and changing them is
+  a JS-observable behaviour change, so they stay until there is a reason.
 
 Comments only (history and upstream issue links):
 

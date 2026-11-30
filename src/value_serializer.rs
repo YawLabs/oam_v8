@@ -290,7 +290,7 @@ pub trait ValueSerializerImpl {
     _object: Local<'s, Object>,
   ) -> Option<bool> {
     let msg =
-      String::new(scope, "ValueSerializer: is_host_object not implemented")
+      String::new(scope, "Deno serializer: is_host_object not implemented")
         .unwrap();
     let exc = Exception::error(scope, msg);
     scope.throw_exception(exc);
@@ -304,7 +304,7 @@ pub trait ValueSerializerImpl {
     _value_serializer: &dyn ValueSerializerHelper,
   ) -> Option<bool> {
     let msg =
-      String::new(scope, "ValueSerializer: write_host_object not implemented")
+      String::new(scope, "Deno serializer: write_host_object not implemented")
         .unwrap();
     let exc = Exception::error(scope, msg);
     scope.throw_exception(exc);
@@ -326,7 +326,7 @@ pub trait ValueSerializerImpl {
   ) -> Option<u32> {
     let msg = String::new(
       scope,
-      "ValueSerializer: get_wasm_module_transfer_id not implemented",
+      "Deno serializer: get_wasm_module_transfer_id not implemented",
     )
     .unwrap();
     let exc = Exception::error(scope, msg);
