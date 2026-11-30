@@ -32,7 +32,10 @@ the Rust bindings to V8 written by the Deno authors. It is a plain repository
    * the generated binding (`src_binding_*.rs`): `RUSTY_V8_MIRROR`, or
      `RUSTY_V8_SRC_BINDING_PATH` for a local copy. `gen/` is empty in this
      repository (upstream's crates.io package shipped those files), and
-     `RUSTY_V8_ARCHIVE` never covers the binding.
+     `RUSTY_V8_ARCHIVE` never covers the binding. The binding is written
+     under the build script's `OUT_DIR`, never into the source tree (a
+     shipped `gen/` copy is copied from, not written to), so a build never
+     dirties the checkout and target dirs never share the file.
    With neither, the build script panics naming the variables. The
    `RUSTY_V8_*` names are kept because oam's build and release scripts set
    them.

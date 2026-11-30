@@ -873,6 +873,14 @@ fn print_link_flags() {
 // the V8_FROM_SOURCE branch: there the binding must come from a mirror or a
 // local copy even when V8_FROM_SOURCE is set, so the panic must not suggest it.
 // A plain V8_FROM_SOURCE build returns before calling this at all.
+//
+// The binding this build compiles is always written under OUT_DIR, never into
+// the crate's source tree: the source tree is shared by every target dir and
+// profile that builds this crate (a path or git dependency, a workspace
+// checkout), so a file written there is one file those builds race on, a build
+// output that dirties the checkout, and an input another build can delete out
+// from under a cached build-script run. OUT_DIR is private to this build
+// script's run.
 fn print_prebuilt_src_binding_path(docs_or_rls: bool) {
   if let Ok(binding) = env::var("RUSTY_V8_SRC_BINDING_PATH") {
     println!("cargo:rustc-env=RUSTY_V8_SRC_BINDING_PATH={binding}");
@@ -884,19 +892,28 @@ fn print_prebuilt_src_binding_path(docs_or_rls: bool) {
   let features = prebuilt_features_suffix();
   let name = format!("src_binding{features}_{profile}_{target}.rs");
 
-  let src_binding_path = get_dirs().root.join("gen").join(name.clone());
+  let out_dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+  let src_binding_path = out_dir.join(&name);
+  // A copy shipped in the package's gen/ (upstream's crates.io package
+  // carried these; this repository's gen/ is empty). Read-only: it is copied
+  // into OUT_DIR, never written.
+  let shipped = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap())
+    .join("gen")
+    .join(&name);
 
   // The generated binding is fetched only from RUSTY_V8_MIRROR; there is no
-  // default origin. Without a mirror, a copy already under gen/ is used --
-  // upstream's crates.io package shipped those, but this repository's gen/
-  // is empty, so a build with neither RUSTY_V8_MIRROR nor
-  // RUSTY_V8_SRC_BINDING_PATH stops here. RUSTY_V8_ARCHIVE names only the
-  // static library, never the binding.
+  // default origin. Without a mirror, a copy shipped under gen/ is used, so a
+  // build with neither RUSTY_V8_MIRROR, RUSTY_V8_SRC_BINDING_PATH nor a
+  // shipped copy stops here. RUSTY_V8_ARCHIVE names only the static library,
+  // never the binding.
   if let Ok(base) = env::var("RUSTY_V8_MIRROR") {
     let version = env::var("CARGO_PKG_VERSION").unwrap();
     let url = format!("{base}/v{version}/{name}");
     download_file(&url, &src_binding_path);
-  } else if !src_binding_path.exists() {
+  } else if shipped.exists() {
+    println!("cargo:rerun-if-changed={}", shipped.display());
+    copy_archive(&shipped.to_string_lossy(), &src_binding_path);
+  } else {
     let alternative = if docs_or_rls {
       "; docs.rs (DOCS_RS) and RLS builds never build V8, so V8_FROM_SOURCE \
        does not help on this path"
@@ -904,11 +921,11 @@ fn print_prebuilt_src_binding_path(docs_or_rls: bool) {
       ", or build V8 from source with V8_FROM_SOURCE=1"
     };
     panic!(
-      "oam_v8 has no default prebuilt origin and {} does not exist: set \
+      "oam_v8 has no default prebuilt origin and ships no {}: set \
        RUSTY_V8_MIRROR (a base URL laid out like a rusty_v8 release, which \
        also serves {name}) or RUSTY_V8_SRC_BINDING_PATH (a local copy of \
        it){alternative}",
-      src_binding_path.display()
+      shipped.display()
     );
   }
 
