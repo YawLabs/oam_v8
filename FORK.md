@@ -30,12 +30,13 @@ the Rust bindings to V8 written by the Deno authors. It is a plain repository
      itself) or `RUSTY_V8_MIRROR` (a base URL laid out like a rusty_v8
      release, `{base}/v{version}/{lib}.gz`);
    * the generated binding (`src_binding_*.rs`): `RUSTY_V8_MIRROR`, or
-     `RUSTY_V8_SRC_BINDING_PATH` for a local copy. `gen/` is empty in this
-     repository (upstream's crates.io package shipped those files), and
-     `RUSTY_V8_ARCHIVE` never covers the binding. The binding is written
-     under the build script's `OUT_DIR`, never into the source tree (a
-     shipped `gen/` copy is copied from, not written to), so a build never
-     dirties the checkout and target dirs never share the file.
+     `RUSTY_V8_SRC_BINDING_PATH` for a local copy. `RUSTY_V8_ARCHIVE` never
+     covers the binding, and a file in the crate's `gen/` directory (where
+     upstream's crates.io package shipped those files; empty here) is never
+     used, so a stale leftover cannot stand in for the binding. The binding
+     is written under the build script's `OUT_DIR`, never into the source
+     tree, so a build never dirties the checkout and target dirs never share
+     the file.
    With neither, the build script panics naming the variables. The
    `RUSTY_V8_*` names are kept because oam's build and release scripts set
    them.
@@ -56,7 +57,12 @@ the Rust bindings to V8 written by the Deno authors. It is a plain repository
    script reads them as `DEP_OAM_V8_ICU_VERSION` / `DEP_OAM_V8_UNICODE_VERSION`
    (oam's `process.versions.icu` / `unicode`). The `third_party/icu`
    submodule must therefore be checked out even for a prebuilt build; without
-   it the build script panics instead of guessing.
+   it the build script panics instead of guessing. The values describe the
+   pinned ICU submodule, which the published prebuilt is built from; the
+   build script also checks that the `U_ICU_VERSION` major matches the ICU
+   symbol suffix the crate links (`udata_setCommonData_<major>` in
+   `src/icu.rs`, `U_ICU_VERSION_SUFFIX` in uvernum.h) and panics on a
+   mismatch.
 
 ## Submodules: v8 and build come from YawLabs
 

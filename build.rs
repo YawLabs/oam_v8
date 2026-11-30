@@ -873,21 +873,32 @@ fn print_link_flags() {
   }
 }
 
-/// Publishes the ICU and Unicode versions of the ICU this crate builds and
-/// links as build-script metadata (`links = "oam_v8"`): a dependent's build
-/// script reads them as `DEP_OAM_V8_ICU_VERSION` and
-/// `DEP_OAM_V8_UNICODE_VERSION`. The values are ICU's own `U_ICU_VERSION`
-/// (unicode/uvernum.h) and `U_UNICODE_VERSION` (unicode/uchar.h) strings from
-/// the third_party/icu checkout V8 is built against, e.g. "77.1" and "16.0".
-/// A checkout without that submodule panics: there is nothing to read, and a
+/// Publishes the ICU and Unicode versions as build-script metadata
+/// (`links = "oam_v8"`): a dependent's build script reads them as
+/// `DEP_OAM_V8_ICU_VERSION` and `DEP_OAM_V8_UNICODE_VERSION`. The values are
+/// ICU's own `U_ICU_VERSION` (unicode/uvernum.h) and `U_UNICODE_VERSION`
+/// (unicode/uchar.h) strings, e.g. "77.1" and "16.0", read from the pinned
+/// third_party/icu submodule. The published prebuilt is built from that same
+/// pin, so for a prebuilt build the metadata describes the linked ICU too.
+///
+/// As a guard against the header and the linked library drifting apart, the
+/// ICU major in `U_ICU_VERSION` must match the ICU symbol suffix this crate
+/// links: src/icu.rs declares `udata_setCommonData_<major>` (ICU's
+/// `U_ICU_ENTRY_POINT_RENAME` suffix, `U_ICU_VERSION_SUFFIX` in uvernum.h).
+/// Any mismatch panics.
+///
+/// A checkout without the submodule panics: there is nothing to read, and a
 /// guessed version would be a fabricated one.
 fn print_icu_metadata() {
-  let unicode_dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap())
+  let manifest_dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap());
+  let unicode_dir = manifest_dir
     .join("third_party")
     .join("icu")
     .join("source")
     .join("common")
     .join("unicode");
+  let mut icu_version = None;
+  let mut uvernum = String::new();
   for (key, header, define) in [
     ("icu_version", "uvernum.h", "U_ICU_VERSION"),
     ("unicode_version", "uchar.h", "U_UNICODE_VERSION"),
@@ -908,7 +919,61 @@ fn print_icu_metadata() {
         path.display()
       )
     });
+    if key == "icu_version" {
+      icu_version = Some(version.clone());
+      uvernum = text;
+    }
     println!("cargo:{key}={version}");
+  }
+
+  let icu_version = icu_version.unwrap();
+  let header_major = icu_version.split('.').next().unwrap();
+  let header_suffix = uvernum
+    .lines()
+    .filter_map(|line| {
+      let rest = line.trim_start().strip_prefix('#')?.trim_start();
+      let rest = rest.strip_prefix("define")?;
+      let rest = rest.strip_prefix(|c: char| c == ' ' || c == '\t')?;
+      let rest = rest.trim_start().strip_prefix("U_ICU_VERSION_SUFFIX")?;
+      let value = rest.strip_prefix(|c: char| c == ' ' || c == '\t')?.trim();
+      Some(value.to_string())
+    })
+    .collect::<Vec<_>>();
+  if header_suffix != [format!("_{header_major}")] {
+    panic!(
+      "oam_v8: U_ICU_VERSION {icu_version} in uvernum.h does not agree with \
+       its U_ICU_VERSION_SUFFIX definition(s) {header_suffix:?}"
+    );
+  }
+
+  let icu_rs = manifest_dir.join("src").join("icu.rs");
+  println!("cargo:rerun-if-changed={}", icu_rs.display());
+  let icu_rs_text = fs::read_to_string(&icu_rs).unwrap_or_else(|e| {
+    panic!("oam_v8: cannot read {} ({e})", icu_rs.display())
+  });
+  let marker = "fn udata_setCommonData_";
+  let mut linked = icu_rs_text.match_indices(marker).map(|(i, _)| {
+    icu_rs_text[i + marker.len()..]
+      .bytes()
+      .take_while(u8::is_ascii_digit)
+      .map(char::from)
+      .collect::<String>()
+  });
+  let linked_major = match (linked.next(), linked.next()) {
+    (Some(major), None) if !major.is_empty() => major,
+    _ => panic!(
+      "oam_v8: {} must declare exactly one `fn udata_setCommonData_<major>`",
+      icu_rs.display()
+    ),
+  };
+  if linked_major != header_major {
+    panic!(
+      "oam_v8: ICU mismatch: third_party/icu headers say U_ICU_VERSION \
+       {icu_version} (major {header_major}), but {} links \
+       udata_setCommonData_{linked_major} (ICU {linked_major}); the published \
+       icu_version metadata would not describe the linked ICU",
+      icu_rs.display()
+    );
   }
 }
 
@@ -960,25 +1025,18 @@ fn print_prebuilt_src_binding_path(docs_or_rls: bool) {
 
   let out_dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
   let src_binding_path = out_dir.join(&name);
-  // A copy shipped in the package's gen/ (upstream's crates.io package
-  // carried these; this repository's gen/ is empty). Read-only: it is copied
-  // into OUT_DIR, never written.
-  let shipped = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap())
-    .join("gen")
-    .join(&name);
 
   // The generated binding is fetched only from RUSTY_V8_MIRROR; there is no
-  // default origin. Without a mirror, a copy shipped under gen/ is used, so a
-  // build with neither RUSTY_V8_MIRROR, RUSTY_V8_SRC_BINDING_PATH nor a
-  // shipped copy stops here. RUSTY_V8_ARCHIVE names only the static library,
-  // never the binding.
+  // default origin, so a build with neither RUSTY_V8_MIRROR nor
+  // RUSTY_V8_SRC_BINDING_PATH stops here. A file in the crate's gen/
+  // directory (where upstream's crates.io package shipped these) is never
+  // used: this repository ships none, and a stale leftover there would be a
+  // binding of unknown provenance. RUSTY_V8_ARCHIVE names only the static
+  // library, never the binding.
   if let Ok(base) = env::var("RUSTY_V8_MIRROR") {
     let version = env::var("CARGO_PKG_VERSION").unwrap();
     let url = format!("{base}/v{version}/{name}");
     download_file(&url, &src_binding_path);
-  } else if shipped.exists() {
-    println!("cargo:rerun-if-changed={}", shipped.display());
-    copy_archive(&shipped.to_string_lossy(), &src_binding_path);
   } else {
     let alternative = if docs_or_rls {
       "; docs.rs (DOCS_RS) and RLS builds never build V8, so V8_FROM_SOURCE \
@@ -987,11 +1045,10 @@ fn print_prebuilt_src_binding_path(docs_or_rls: bool) {
       ", or build V8 from source with V8_FROM_SOURCE=1"
     };
     panic!(
-      "oam_v8 has no default prebuilt origin and ships no {}: set \
+      "oam_v8 has no default prebuilt origin for {name}: set \
        RUSTY_V8_MIRROR (a base URL laid out like a rusty_v8 release, which \
        also serves {name}) or RUSTY_V8_SRC_BINDING_PATH (a local copy of \
-       it){alternative}",
-      shipped.display()
+       it){alternative}"
     );
   }
 
