@@ -103,7 +103,7 @@ fn main() {
   if env_bool("V8_FROM_SOURCE") {
     if is_asan && env::var_os("OPT_LEVEL").unwrap_or_default() == "0" {
       panic!(
-        "v8 crate cannot be compiled with OPT_LEVEL=0 and ASAN.\nTry `[profile.dev.package.v8] opt-level = 1`.\nAborting before miscompilations cause issues."
+        "oam_v8 crate cannot be compiled with OPT_LEVEL=0 and ASAN.\nTry `[profile.dev.package.oam_v8] opt-level = 1`.\nAborting before miscompilations cause issues."
       );
     }
 

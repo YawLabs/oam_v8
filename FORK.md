@@ -37,7 +37,10 @@ the Rust bindings to V8 written by the Deno authors. It is a plain repository
 3. Identity: the package is `oam_v8`, its library target is still `v8` (so
    dependents keep writing `use v8::...` and depend on it as
    `v8 = { package = "oam_v8", ... }`), `repository` points at
-   YawLabs/oam_v8 and `publish = false`. The V8 embedder string is `-oam`
+   YawLabs/oam_v8 and `publish = false`. Cargo keys profile overrides and
+   `cargo clean -p` / `cargo update -p` on the package name, so dependents
+   write `[profile.dev.package.oam_v8]` (the build script's ASAN abort hint
+   says so) and `-p oam_v8`, not `v8`. The V8 embedder string is `-oam`
    instead of `-rusty`; it only reaches libraries built from source here --
    the v150.0.0 prebuilts on the YawLabs/rusty_v8 mirror are upstream's and
    still report `-rusty`.
