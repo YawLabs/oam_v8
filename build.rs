@@ -31,7 +31,7 @@ fn main() {
     "CCACHE",
     "CLANG_BASE_PATH",
     "CXXSTDLIB",
-    "DENO_TRYBUILD",
+    "OAM_V8_TRYBUILD",
     "DOCS_RS",
     "GN",
     "GN_ARGS",
@@ -55,7 +55,7 @@ fn main() {
   }
 
   // Detect if trybuild tests are being compiled.
-  let is_trybuild = env::var_os("DENO_TRYBUILD").is_some();
+  let is_trybuild = env::var_os("OAM_V8_TRYBUILD").is_some();
 
   // Don't build V8 if "cargo doc" is being run. This is to support docs.rs.
   let is_cargo_doc = env::var_os("DOCS_RS").is_some();

@@ -60,3 +60,80 @@ Deno's.
 * Later: build and publish oam_v8's own prebuilts (static library plus
   generated bindings) so a from-source build and the prebuilt agree, then
   move oam from `v8 = "150"` to this crate.
+
+## Renamed for the build graph
+
+* `DENO_TRYBUILD` -> `OAM_V8_TRYBUILD` (`build.rs`, `tests/test_ui.rs`): the
+  variable `tests/test_ui.rs` sets so the nested trybuild compiles link
+  instead of rebuilding V8.
+* The default `ValueSerializerImpl` / `ValueDeserializerImpl` error messages
+  thrown into JS said `Deno serializer:` / `Deno deserializer:`; they now say
+  `ValueSerializer:` / `ValueDeserializer:` (`src/value_serializer.rs`,
+  `src/value_deserializer.rs`).
+
+## Remaining
+
+Deno references left after the import, as of this commit. "Build graph" means
+a consumer's or a from-source build reaches it.
+
+Build graph, waiting on Phase 1:
+
+* `.gitmodules:3` -- `v8` -> `https://github.com/denoland/v8.git`.
+* `.gitmodules:6` -- `build` -> `https://github.com/denoland/chromium_build.git`.
+
+Build graph, deferred (names only, no Deno dependency):
+
+* `BUILD.gn:20`, `BUILD.gn:54`, `src/deno_inspector/` (directory,
+  `BUILD.gn:85` target `deno_inspector_protocol`,
+  `inspector_protocol_config.json:3,5,19`, the `deno_inspector` C++
+  namespace and include guards in `string_util.{h,cc}`). Renaming changes
+  what a from-source build compiles, which cannot be verified without
+  building V8; do it together with the first from-source oam_v8 build.
+
+Maintainer tooling, not in the build graph (oam runs no GitHub Actions):
+
+* `.github/workflows/ci.yml:78-177,325,421,498,523,600,617,647,648` --
+  runner selection and release steps gated on
+  `github.repository == 'denoland/rusty_v8'` (inert here, but they are also
+  the record of how upstream builds and uploads the prebuilts).
+* `.github/workflows/release.yml:25,27,32,35,36,37` -- `DENOBOT_PAT`,
+  `denoland/setup-deno`, `denobot` identity, and
+  `deno run -A https://raw.githubusercontent.com/denoland/automation/...`.
+* `.github/workflows/update-v8.yml:5,13,19,21,24-29,31` -- daily V8 autoroll
+  against denoland/rusty_v8 with `denoland/setup-deno` and `DENOBOT_PAT`.
+* `tools/auto_update_v8.ts:1,10,36,40,52,66,71,79,85,113` -- the autoroll
+  script itself: a Deno program tracking `15.0-lkgr-denoland` and opening PRs
+  on `denoland:autoroll`.
+
+Docs, to rewrite for oam_v8:
+
+* `README.md:5,49,63,69,82,92,202,204,205,218,231,232,238,239,247` -- CI
+  badge, prebuilt download instructions and cache-file examples naming
+  denoland/rusty_v8 releases (now wrong: there is no default origin), and the
+  project-history section about Deno.
+
+Attribution, kept as-is:
+
+* `LICENSE:3`, `Cargo.toml:6` and `examples/android/Cargo.toml:5` (authors),
+  and the `Copyright ... the Deno authors` headers in `.rustfmt.toml`,
+  `BUILD.gn`, `build.rs`, `src/`, `examples/`, `tests/`,
+  `src/deno_inspector/BUILD.gn`.
+
+Comments only (history and upstream issue links):
+
+* `src/V8.rs:120,135`, `src/binding.cc:3226`, `src/inspector.rs:14`,
+  `src/isolate.rs:1926`, `tests/slots.rs:1,173`,
+  `tests/test_api.rs:1132,4536,7251,10510,12360,12406,12465,12715`,
+  `tests/compile_fail/build_fast_local_overloads.rs:3`,
+  `src/deno_inspector/string_util.cc:1`. (`src/object.rs:877` is the word
+  "denote".)
+
+Other notes:
+
+* `build.rs` `download_file` compares the cached `.sum` against
+  `static_lib_url()` even when it is downloading the generated binding, so
+  the binding is re-fetched on every fresh build-script run instead of being
+  reused. Upstream behaviour, left unchanged here.
+* `Dockerfile` downloads sccache from `github.com/mozilla/sccache` and
+  `Cross.toml` names a `cross-rusty_v8` image: not Deno's, but both are
+  outside oam's build and still carry upstream's naming.
