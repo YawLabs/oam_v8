@@ -1141,7 +1141,7 @@ dependencies = [
 
 [[package]]
 name = "oam_v8"
-version = "150.0.0"
+version = "150.89.0"
 dependencies = [
  "align-data",
  "bindgen",

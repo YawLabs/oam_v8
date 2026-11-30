@@ -43,7 +43,11 @@ the Rust bindings to V8 written by the Deno authors. It is a plain repository
 3. Identity: the package is `oam_v8`, its library target is still `v8` (so
    dependents keep writing `use v8::...` and depend on it as
    `v8 = { package = "oam_v8", ... }`), `repository` points at
-   YawLabs/oam_v8 and `publish = false`. Cargo keys profile overrides and
+   YawLabs/oam_v8, and the version is `150.<V8 patch>.0` (`150` = the
+   rusty_v8 base, the middle number = the V8 patch level, e.g. `150.89.0`
+   for V8 15.0.245.89). There is no `publish = false`: oam's cargo-about
+   configuration ignores unpublishable crates, which would drop oam_v8's MIT
+   notice from oam's attribution. Cargo keys profile overrides and
    `cargo clean -p` / `cargo update -p` on the package name, so dependents
    write `[profile.dev.package.oam_v8]` (the build script's ASAN abort hint
    says so) and `-p oam_v8`, not `v8`. The V8 embedder string is `-oam`
@@ -205,8 +209,8 @@ oam's at the time of the review.
   v8-asset-digests.sh:39.
 * `about.toml:39` (high) -- `private = { ignore = true }` drops crates with
   `publish = false`, so cargo-about would drop oam_v8 and its MIT notice
-  from THIRD_PARTY_LICENSES.md. Fix here (drop `publish = false`) or in oam's
-  about config; regenerate and confirm an `oam_v8 150.0.0` entry with the
+  from THIRD_PARTY_LICENSES.md. Fixed here: `publish = false` is gone. In
+  oam, regenerate and confirm an `oam_v8 150.89.0` entry with the
   Deno-authors MIT text; add a ci-local.sh assertion that the binding crate
   is listed; reword NOTICE:15,219,288 ("the `v8` crate").
 * oam `Cargo.toml:37` (high) -- a git dependency makes cargo clone all 20
@@ -231,8 +235,8 @@ oam's at the time of the review.
   docs/node-divergences.md:177, add a CHANGELOG note, repoint
   `RUSTY_V8_MIRROR`, regenerate `.cargo/rusty_v8-assets.sha256`, and
   redesign v8-asset-digests.sh's denoland/rusty_v8 cross-check (:17-18,:62).
-  Keep the package version at 150.0.0 (no `+oam`): it is in every mirror
-  URL.
+  The package version (150.89.0, no `+oam`) is in every mirror URL
+  (`{base}/v{version}/...`), so the mirror's release tag must match it.
 * Docs/messages (low) -- oam `Cargo.toml:31-36`, `.cargo/config.toml:100-130`,
   `ci-local.sh:680`, `release-local.sh:938`,
   `docs/design/app-startup-snapshot.md:21` describe crates.io rusty_v8, the

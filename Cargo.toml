@@ -1,13 +1,12 @@
 [package]
 name = "oam_v8"
-version = "150.0.0"
+version = "150.89.0"
 description = "Rust bindings to V8: oam's hard fork of rusty_v8 (the Deno authors' v8 crate)"
 readme = "README.md"
 authors = ["the Deno authors"]
 license = "MIT"
 edition = "2024"
 repository = "https://github.com/YawLabs/oam_v8"
-publish = false
 # Build-script metadata for dependents (DEP_OAM_V8_ICU_VERSION and
 # DEP_OAM_V8_UNICODE_VERSION, read from third_party/icu's headers).
 links = "oam_v8"
