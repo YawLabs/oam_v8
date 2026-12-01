@@ -23,6 +23,9 @@
 #   --verify-only steps 1-2 and 5 against the EXISTING release (read only):
 #                 checks a published release against the local outputs
 #
+# Needs bash 3.2+ (macOS /bin/bash is fine), gzip, sha256sum or shasum, and
+# gh (authenticated) for everything but --dry-run.
+#
 # Env: OAM_V8_REPO (default YawLabs/oam_v8), OAM_V8_NOTES (release notes
 # file; default a one-line note naming the tag's commit).
 #
@@ -58,8 +61,11 @@ else
   while IFS= read -r t; do TRIPLES+=("$t"); done < <(cd "$DIST" && find . -mindepth 1 -maxdepth 1 -type d ! -name '.*' | sed 's|^\./||' | LC_ALL=C sort)
 fi
 [ "${#TRIPLES[@]}" -gt 0 ] || die "no triple directories in $DIST"
-# C-locale order, as v150.89.0's SHA256SUMS lists them.
-mapfile -t TRIPLES < <(printf '%s\n' "${TRIPLES[@]}" | LC_ALL=C sort -u)
+# C-locale order, as v150.89.0's SHA256SUMS lists them. (A read loop, not
+# mapfile: this runs under bash 3.2 too, macOS /bin/bash.)
+sorted=()
+while IFS= read -r t; do sorted+=("$t"); done < <(printf '%s\n' "${TRIPLES[@]}" | LC_ALL=C sort -u)
+TRIPLES=("${sorted[@]}")
 
 # --- 1. per-triple checks -----------------------------------------------------
 echo "== $PROG: checking ${#TRIPLES[@]} triple(s) in $DIST"
