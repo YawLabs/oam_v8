@@ -1586,6 +1586,10 @@ fi
 T_BUILD="$(date +%s)"
 fact build.started_utc "$(date -u +%FT%TZ)"
 set +e
+# --locked: the checkout's Cargo.lock decides bindgen and its dependencies
+# (a byte input of the binding). v150.89.0 resolved them unlocked, through a
+# probe crate; the lock was bumped to that resolution (bindgen 0.72.1,
+# clang-sys 1.9.1, ...): docs/reproducibility.md section 5a.
 ( cd "$SRC" && ${RUN[@]+"${RUN[@]}"} "$CARGO_BIN" build --locked --release --lib --target "$TRIPLE" -j "$JOBS" -vv ) >> "$LOG" 2>&1
 rc=$?
 set -e
