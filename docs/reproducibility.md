@@ -26,23 +26,21 @@ REF=<oam_v8 commit, full sha>       # oam_v8 has no tags until a release
 URL=https://github.com/YawLabs/oam_v8
 
 for w in /work/repro-a /work/longer-path/repro-b; do
-  git init "$w/src"
-  git -C "$w/src" config core.autocrlf false     # LF on disk, on every OS
-  git -C "$w/src" config core.longpaths true
-  git -C "$w/src" remote add origin "$URL"
-  git -C "$w/src" fetch --depth 1 origin "$REF"
-  git -C "$w/src" checkout --detach FETCH_HEAD
-  git -C "$w/src" -c core.autocrlf=false -c core.longpaths=true \
-      submodule update --init --recursive --depth 1
+  # LF on disk on every OS: autocrlf off, and eol=lf for text=auto files
+  git -c core.autocrlf=false -c core.eol=lf -c core.longpaths=true \
+    clone --depth 1 --branch "$REF" --recurse-submodules --shallow-submodules \
+    "$URL" "$w/src"
 done
 
-OAM_V8_WORK=/work/repro-a             OAM_V8_REF=$REF build-v8.sh "$T"
+OAM_V8_WORK=/work/repro-a             OAM_V8_REF=$REF scripts/build-v8.sh "$T"
 # later -- a different hour, ideally a reboot in between
-OAM_V8_WORK=/work/longer-path/repro-b OAM_V8_REF=$REF build-v8.sh "$T"
+OAM_V8_WORK=/work/longer-path/repro-b OAM_V8_REF=$REF scripts/build-v8.sh "$T"
 ```
 
-`core.autocrlf=false` matters on Windows: scoop's git turns it on
-system-wide, and build-v8.sh refuses the CRLF checkout that results.
+`core.autocrlf=false` and `core.eol=lf` matter on Windows: scoop's git turns
+autocrlf on system-wide, and `text=auto` files (third_party/dragonbox) follow
+`core.eol`, native CRLF, even with autocrlf off. build-v8.sh refuses the CRLF
+checkout that results.
 
 On Windows, give the second run a different drive as well:
 `OAM_V8_SUBST_DRIVE=U`. Each run needs an empty `t/<triple>` (the default);
@@ -146,8 +144,9 @@ which changes bytes or paths:
   `-rusty`, package `v8`); build-v8.sh builds YawLabs/oam_v8 (`-oam`,
   package `oam_v8`, `[lib] name = "v8"`, submodules on the public YawLabs
   mirrors, tree-identical);
-* the Rust toolchain: Phase 0 used 1.100.0, build-v8.sh defaults to the
-  checkout's 1.91.0, and the two put `gn_out` at different depths;
+* the Rust toolchain: none now -- both Phase 0 and build-v8.sh (default)
+  use 1.100.0 (the checkout's rust-toolchain.toml says 1.91.0, which would
+  put `gn_out` at a different depth);
 * the cargo invocation: Phase 0 built a probe consumer without `--target`;
   build-v8.sh builds the crate itself with `--lib --target <triple>`, another
   layout (`<target>/<triple>/release/...`);

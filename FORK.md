@@ -99,7 +99,12 @@ All 20 submodule repositories, and this one, are public: a recursive clone
 (or a cargo git dependency on this crate) needs no GitHub credentials.
 
 Prebuilt static libraries and generated bindings are published as releases
-of this repository (YawLabs/oam_v8), tagged `v<package version>`.
+of this repository (YawLabs/oam_v8), tagged `v<package version>`. They are
+built by `scripts/build-v8.sh` (one triple per host; `--preflight` checks a
+host and checkout through `gn gen`) from toolchains in the public
+YawLabs/oam-toolchain-blobs store, and published by
+`scripts/publish-release.sh`; docs/release-v8.md is the procedure,
+docs/provenance.schema.md and docs/reproducibility.md its references.
 
 ## Plan
 
