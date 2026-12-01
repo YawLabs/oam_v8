@@ -29,16 +29,22 @@ native (CRLF on Windows): `third_party/dragonbox` has `* text=auto`, and a
 clone with only `-c core.autocrlf=false` (v150.89.0's Windows checkouts)
 writes 18 of its files CRLF (docs, CI files, ryu test sources; dragonbox pins
 `*.h`/`*.cc` to `eol=lf`, so no file V8 compiles was affected). Passed with
-`-c`, both options reach the submodule clones:
+`-c` before `clone`, both options reach the submodule clones; passed again
+after `clone`, they persist in the new repo's config (top-level `-c` does
+not), so a later `git submodule update` there stays LF and build-v8.sh does
+not warn:
 
 ```bash
 W=<work root>                    # = OAM_V8_WORK; on Windows keep it short
 git -c core.autocrlf=false -c core.eol=lf -c core.longpaths=true \
-  clone --depth 1 --branch "$TAG" --recurse-submodules --shallow-submodules \
+  clone -c core.autocrlf=false -c core.eol=lf -c core.longpaths=true \
+  --depth 1 --branch "$TAG" --recurse-submodules --shallow-submodules \
   https://github.com/YawLabs/oam_v8 "$W/src"
 ```
 
-(For a commit that is not tagged yet: `git init`, `git fetch --depth 1 origin
+(For a commit that is not tagged yet: `git init`, `git config core.autocrlf
+false`, `git config core.eol lf`, `git config core.longpaths true`, `git
+remote add origin https://github.com/YawLabs/oam_v8`, `git fetch --depth 1 origin
 $COMMIT`, `git checkout --detach FETCH_HEAD`, then `git -c core.autocrlf=false
 -c core.eol=lf -c core.longpaths=true submodule update --init --recursive
 --depth 1`.) The same recipe works on the Mac and in the Linux container (the

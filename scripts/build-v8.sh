@@ -507,8 +507,9 @@ else
   DIST="$WORK/dist/$TRIPLE"
 fi
 LOG="$DIST/build.log"
-[ -f "$SRC/Cargo.toml" ] || die "no checkout at $SRC. Make one with LF line endings and long paths (Windows' scoop git sets core.autocrlf=true system-wide, and core.eol defaults to native = CRLF for 'text=auto' files, as in dragonbox; the -c options override both, and pass to the submodule clones):
-  git -c core.autocrlf=false -c core.eol=lf -c core.longpaths=true clone --depth 1 --branch <tag> \\
+[ -f "$SRC/Cargo.toml" ] || die "no checkout at $SRC. Make one with LF line endings and long paths (Windows' scoop git sets core.autocrlf=true system-wide, and core.eol defaults to native = CRLF for 'text=auto' files, as in dragonbox; the -c options before 'clone' override both and pass to the submodule clones; the ones after it persist in the new repo's config, for any later 'git submodule update' there):
+  git -c core.autocrlf=false -c core.eol=lf -c core.longpaths=true \\
+    clone -c core.autocrlf=false -c core.eol=lf -c core.longpaths=true --depth 1 --branch <tag> \\
       --recurse-submodules --shallow-submodules https://github.com/YawLabs/oam_v8 $WORK_REAL/src"
 mkdir -p "$DL" "$TOOLS" "$CHOME" "$CT" "$META" "$DIST"
 rm -f "$META"/*.tsv "$META/problems.txt"
@@ -928,8 +929,13 @@ case "$ORIGIN_URL" in
   *) warn "$SRC's origin is '${ORIGIN_URL:-none}', not https://github.com/YawLabs/oam_v8 (recorded as source.origin; source.commit must be fetchable from YawLabs/oam_v8 for anyone to rebuild)" ;;
 esac
 note "$PKG_NAME v$VERSION ($EMBEDDER) at $HEAD_COMMIT ($REF)"
-[ "$(git -C "$SRC" config --get core.autocrlf 2>/dev/null || echo false)" = false ] \
-  || warn "core.autocrlf is not false for $SRC; a later 'git submodule update' there would write CRLF (set: git -C $SRC config core.autocrlf false)"
+# The clone recipe persists both in the checkout's config; a checkout made
+# without them is fine as long as the line-ending check below passes, but a
+# later 'git submodule update' there could write CRLF.
+if [ "$(git -C "$SRC" config --get core.autocrlf 2>/dev/null || echo false)" != false ] \
+   || { [ "$HOST_OS" = windows ] && [ "$(git -C "$SRC" config --get core.eol 2>/dev/null || echo native)" != lf ]; }; then
+  warn "$SRC's git config lacks core.autocrlf=false / core.eol=lf; a later 'git submodule update' there could write CRLF (set: git -C $SRC config core.autocrlf false && git -C $SRC config core.eol lf)"
+fi
 
 [ -z "$(git_ "$SRC" status --porcelain --ignore-submodules=all --untracked-files=normal)" ] \
   || die "$SRC has uncommitted or untracked (non-ignored) changes: git -C $SRC status"

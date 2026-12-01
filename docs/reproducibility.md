@@ -22,13 +22,16 @@ hardware and the OS install.
 
 ```bash
 T=x86_64-unknown-linux-gnu          # any triple
-REF=<oam_v8 commit, full sha>       # oam_v8 has no tags until a release
+REF=<oam_v8 tag>                    # clone --branch takes a tag, not a sha; for an
+                                    # untagged commit use release-v8.md section 0's init + fetch recipe
 URL=https://github.com/YawLabs/oam_v8
 
 for w in /work/repro-a /work/longer-path/repro-b; do
   # LF on disk on every OS: autocrlf off, and eol=lf for text=auto files
+  # (-c before clone: the submodule clones; after it: the new repo's config)
   git -c core.autocrlf=false -c core.eol=lf -c core.longpaths=true \
-    clone --depth 1 --branch "$REF" --recurse-submodules --shallow-submodules \
+    clone -c core.autocrlf=false -c core.eol=lf -c core.longpaths=true \
+    --depth 1 --branch "$REF" --recurse-submodules --shallow-submodules \
     "$URL" "$w/src"
 done
 
