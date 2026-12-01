@@ -162,7 +162,11 @@ box. A build whose post-build checks failed still writes its dist dir, with
 
 All six must describe the same source, be complete, have built from the
 support files committed in that source, and agree with the bytes on disk.
-This is the gate; nothing is tagged until it prints `ok`.
+This is the gate; nothing is tagged until it prints `ok`. It writes
+nothing: `SHA256SUMS` has one definition and one writer,
+`scripts/publish-release.sh` (section 3, step 2), and the gate checks that
+each `SHA256SUMS.<triple>` fragment it is assembled from agrees with that
+triple's provenance.
 
 ```bash
 python3 -I - "$DIST" "$VER" $TRIPLES <<'PY'
@@ -174,7 +178,6 @@ def sha(p):
         for b in iter(lambda: f.read(1 << 20), b''): h.update(b)
     return h.hexdigest()
 same = {'commit': set(), 'embedder': set(), 'series': set()}
-lines = []
 for t in triples:
     d = os.path.join(dist, t)
     p = json.load(open(os.path.join(d, 'provenance_release_%s.json' % t)))
@@ -206,11 +209,12 @@ for t in triples:
         o = p['outputs'][k]
         got = sha(os.path.join(d, o['name']))
         assert got == o['sha256'], '%s: %s is %s, provenance says %s' % (t, o['name'], got, o['sha256'])
-        lines.append('%s  %s' % (got, o['name']))
-    lines.append('%s  %s' % (sha(os.path.join(d, 'provenance_release_%s.json' % t)), 'provenance_release_%s.json' % t))
+    # the fragment publish-release.sh assembles SHA256SUMS from says the same
+    frag = open(os.path.join(d, 'SHA256SUMS.%s' % t), newline='').read()
+    want = ''.join('%s  %s\n' % (p['outputs'][k]['sha256'], p['outputs'][k]['name']) for k in ('gz', 'lib', 'binding'))
+    assert frag == want, '%s: SHA256SUMS.%s disagrees with the provenance outputs' % (t, t)
 for k, v in same.items():
     assert len(v) == 1, 'triples disagree on %s: %s' % (k, v)
-open(os.path.join(dist, 'SHA256SUMS'), 'w', newline='\n').write('\n'.join(sorted(lines, key=lambda l: l[66:])) + '\n')
 print('ok', same['commit'].pop())
 PY
 ```
@@ -241,9 +245,12 @@ OAM_V8_NOTES=notes.md scripts/publish-release.sh "$TAG" "$DIST"
 1. Each triple's dist dir must hold the `.gz`, the binding and
    `SHA256SUMS.<triple>`; every fragment line must hash right, and the `.gz`
    must decompress to the lib line's hash.
-2. `SHA256SUMS` = the fragments concatenated in C-locale triple order (the
-   .gz, the decompressed lib, the binding per triple). The decompressed lib
-   is listed but not uploaded.
+2. `SHA256SUMS`, its one definition: per triple, in C-locale triple order,
+   the fragment's three lines (the .gz, the decompressed lib, the binding),
+   then the `provenance_release_<triple>.json` line when the dist dir has
+   one. The decompressed lib is listed but not uploaded. v150.89.0 had no
+   provenance files, so its `SHA256SUMS` is the bare concatenation. An
+   existing `$DIST/SHA256SUMS` that differs is refused.
 3. The tag must exist on `$REPO` (the release is created with
    `--verify-tag`: without an existing tag `gh release create` silently
    creates one on the default branch), and no release `$TAG` may exist.
@@ -257,7 +264,12 @@ OAM_V8_NOTES=notes.md scripts/publish-release.sh "$TAG" "$DIST"
 `--verify-only "$TAG" "$DIST"` runs steps 1, 2 and 5 against an existing
 release, read only. Run against v150.89.0's outputs it reproduces the
 published `SHA256SUMS` byte for byte (sha256 `523c73cc...`) and matches all
-19 GitHub digests.
+19 GitHub digests. The whole sequence (section 2's gate as written here,
+then `--dry-run`, then both again) was run on 2026-12-01 against a copy of
+those outputs reshaped as build-v8.sh dist dirs (fixture provenance files
+carrying v150.89.0's real hashes): the gate printed `ok`, the dry run
+assembled a 24-line `SHA256SUMS` (four lines per triple) and listed 19
+uploads, and the second runs agreed with the first.
 
 After publishing: a release is immutable by convention. Assets are never
 replaced in place (oam pins their hashes; publish-release.sh refuses an

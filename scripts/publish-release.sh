@@ -6,7 +6,12 @@
 #   1. check every triple's dist dir: the .gz, the binding and the
 #      SHA256SUMS.<triple> fragment exist, the fragment's lines hash right
 #      (the .gz decompresses to the lib line's hash)
-#   2. SHA256SUMS = the fragments concatenated in C-locale triple order
+#   2. SHA256SUMS = per triple, in C-locale triple order, its fragment's
+#      three lines (.gz, decompressed lib, binding) and then, when the dist
+#      dir has one, the provenance_release_<triple>.json line. This script
+#      is the ONLY writer of SHA256SUMS (docs/release-v8.md's gate checks
+#      but writes nothing); v150.89.0 had no provenance files, so its
+#      SHA256SUMS is the bare concatenation
 #   3. the tag must already exist on the remote (gh release create
 #      --verify-tag; without it gh silently creates one on the default branch)
 #   4. create a DRAFT release, upload each triple's assets, then SHA256SUMS
@@ -90,6 +95,8 @@ for t in "${TRIPLES[@]}"; do
   [ "$(sha "$d/$bind")" = "$bind_want" ] || die "$t: $bind does not hash to its SHA256SUMS line"
   [ "$(gzip -dc "$d/$gz" | sha_stdin)" = "$lib_want" ] || die "$t: $gz does not decompress to the lib line's hash"
   cat "$frag" >> "$SUMS_TMP"
+  prov="provenance_release_$t.json"
+  [ ! -f "$d/$prov" ] || printf '%s  %s\n' "$(sha "$d/$prov")" "$prov" >> "$SUMS_TMP"
   UPLOADS+=("$d/$gz" "$d/$bind")
   for extra in "provenance_release_$t.json" "build-info-$t.txt"; do
     [ ! -f "$d/$extra" ] || UPLOADS+=("$d/$extra")
@@ -100,7 +107,7 @@ done
 # --- 2. SHA256SUMS -----------------------------------------------------------
 SUMS="$DIST/SHA256SUMS"
 if [ -f "$SUMS" ] && ! cmp -s "$SUMS" "$SUMS_TMP"; then
-  die "$SUMS exists and differs from the fragments' concatenation; remove it if the fragments are the truth"
+  die "$SUMS exists and differs from the one assembled from the fragments (+ provenance lines); only this script writes SHA256SUMS -- remove it if the dist dirs are the truth"
 fi
 cp "$SUMS_TMP" "$SUMS"
 SUMS_SHA="$(sha "$SUMS")"
