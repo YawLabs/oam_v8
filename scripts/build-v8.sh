@@ -1,59 +1,74 @@
 #!/usr/bin/env bash
 # =============================================================================
-# build-v8.sh <triple> -- build ONE oam_v8 prebuilt (the static V8 library
-# and its generated src_binding.rs) from source, on the host whose native
-# triple it is, and write the release assets oam consumes plus a provenance
-# manifest.
+# build-v8.sh [--preflight] <triple> -- build ONE oam_v8 prebuilt (the static
+# V8 library and its generated src_binding.rs) from source and write the
+# release assets oam consumes, a SHA256SUMS fragment and a provenance manifest.
 #
-#   OAM_V8_WORK=<dir> OAM_V8_REF=<commit or tag> build-v8.sh aarch64-pc-windows-msvc
+#   OAM_V8_WORK=<dir> OAM_V8_REF=<commit or tag> scripts/build-v8.sh aarch64-pc-windows-msvc
+#   OAM_V8_WORK=<dir> OAM_V8_REF=<commit or tag> scripts/build-v8.sh --preflight aarch64-pc-windows-msvc
 #
-# Intended home: oam_v8's oam/ directory, next to oam/patches/ and
-# oam/cipd-pins.tsv, so the script and its inputs are part of the source
-# commit the provenance names (build.support_origin = "source").
+# --preflight runs everything up to and including `gn gen` (checkout, line
+# endings, submodules, patches, every toolchain byte fetched from the
+# toolchain store and hash-checked, the build environment, then cargo with
+# v8's build.rs through clang/Rust-toolchain setup and gn gen) and stops
+# before ninja: NINJA points at a path that does not exist, so build.rs
+# panics at its first ninja call, after gn gen wrote args.gn and build.ninja.
+# It then prints what it verified and copies args.gn to dist/<triple>/preflight.
 #
-# Each triple has ONE host recipe, the one Phase 0 measured (release-v8.md
-# section 1 has the measurements). All are native builds except mac x86_64:
+# Home: oam_v8's scripts/ directory, next to scripts/patches/ and
+# scripts/cipd-pins.tsv, so the script and its inputs are part of the source
+# commit the provenance names (build.*_origin = "source").
 #
-#   aarch64-pc-windows-msvc   the arm64 Windows box, native cargo; gn is the
+# Each triple has ONE host recipe: the one that built v150.89.0 (the release
+# driver's recipes, measured on each host; docs/release-v8.md section 1):
+#
+#   aarch64-pc-windows-msvc   the arm64 Windows box, native. gn is the
 #                             windows-amd64 package under x64 emulation (CIPD
 #                             has no windows-arm64 gn), ninja the native arm64
 #                             one; vs2026_install names the Build Tools under
-#                             Program Files (x86); patch 0001 (dbghelp
-#                             optional); built through a subst drive (ninja
-#                             hit MAX_PATH); LF checkout. PROVEN: rc 0, 9h17m.
-#   x86_64-pc-windows-msvc    the same box, the x86_64 Rust toolchain under
-#                             Windows' x64 emulation (as release-local.sh's
-#                             win-x64 leg does). NOT measured in Phase 0.
+#                             Program Files (x86); patch build/0001 (dbghelp
+#                             optional); a short path (subst drive: ninja hit
+#                             MAX_PATH); LF checkout; bindgen loads the host's
+#                             arm64 libclang. SHIPPED v150.89.0.
+#   x86_64-pc-windows-msvc    the SAME arm64 box, a CROSS build: the arm64
+#                             Rust toolchain with the x86_64-pc-windows-msvc
+#                             target, `--target x86_64-pc-windows-msvc`,
+#                             GN_ARGS target_cpu="x64" (build.rs sets
+#                             target_cpu only for arm targets), the same gn,
+#                             ninja and arm64 libclang as the arm64 triple
+#                             (the build script runs on the arm64 host). On
+#                             an x64 Windows host it is a native build with
+#                             the Chromium Rust toolchain's libclang.
+#                             SHIPPED v150.89.0 (cross, from arm64).
 #   aarch64-apple-darwin      the arm64 build Mac, native; needs FULL Xcode
-#                             (refused without it). PROVEN: rc 0, 24 min.
+#                             (refused without it). SHIPPED v150.89.0.
 #   x86_64-apple-darwin       the SAME arm64 Mac, a CROSS build: the arm64
 #                             Rust toolchain with the x86_64-apple-darwin
 #                             target, `--target x86_64-apple-darwin`, and
-#                             GN_ARGS target_cpu="x64" (v8's build.rs sets
-#                             target_cpu only for arm targets). Every tool
-#                             runs native arm64; only the smoke binary runs
-#                             under Rosetta. The Rosetta shape (everything
-#                             x86_64, as build-remote.sh's build_mac_x64)
-#                             FAILED in Phase 0: Chromium's ld64.lld cannot
-#                             parse the macOS 27.2 SDK's libSystem.tbd
-#                             ("unknown architecture arm64e.x1") when linking
-#                             an x64 host tool. Cross build PROVEN: rc 0,
-#                             42 min on the arm64 Air; objects are Mach-O
-#                             x86_64; src_binding identical to Deno's but
-#                             for the bindgen version comment.
-#   x86_64-unknown-linux-gnu  the linux leg's container (debian:12, Rosetta,
-#                             Lima), Chromium's pinned Debian sysroot
+#                             GN_ARGS target_cpu="x64". Every tool runs
+#                             native arm64; only the smoke binary runs under
+#                             Rosetta. (The all-Rosetta shape FAILED: lld
+#                             cannot parse the macOS 27.2 SDK's libSystem.tbd,
+#                             "unknown architecture arm64e.x1".) SHIPPED.
+#   x86_64-unknown-linux-gnu  the linux leg's x86_64 container, native:
+#                             Chromium's pinned Debian amd64 sysroot
 #                             (GN_ARGS use_sysroot=true), libclang from
 #                             Chromium's Rust toolchain with -resource-dir from
-#                             the clang package. PROVEN: rc 0, 73 min.
+#                             the clang package. SHIPPED v150.89.0.
+#   aarch64-unknown-linux-gnu the SAME x86_64 container, a CROSS, LIB-ONLY
+#                             build (no aarch64 linker or runner there, so
+#                             no smoke): `--target aarch64-unknown-linux-gnu`;
+#                             build.rs itself sets target_cpu="arm64" and
+#                             use_sysroot=true and runs install-sysroot.py
+#                             for arm64 and amd64 -- this script installs
+#                             both verified images first, so those runs find
+#                             them; bindgen gets --sysroot=<arm64 sysroot>
+#                             (the container's /usr/include has no aarch64
+#                             bits/ headers). SHIPPED v150.89.0.
 #
 # (oam_engine's own build refuses cross-compilation because it generates the
 # startup snapshot by running V8 on the build host; this script builds only
 # the V8 library and its binding, which have no such constraint.)
-#
-# aarch64-unknown-linux-gnu is refused: v8/DEPS carries no Linux_arm64 clang
-# package, so Chromium's toolchain has no native arm64 Linux host (upstream
-# cross-compiles it from x64). See release-v8.md, "Open decisions".
 #
 # Source and toolchain origins (defaults):
 #   source     YawLabs/oam_v8 (package oam_v8, [lib] name v8), every
@@ -64,6 +79,11 @@
 #              Every download is checked against BOTH the pin in the source
 #              (v8/DEPS, sysroots.json, cipd-pins.tsv) and the manifest's
 #              SHA256SUMS, and is refused when they disagree.
+#              One store gap: the Debian bullseye ARM64 sysroot (only the
+#              aarch64-linux cross build needs it) is not in the store yet;
+#              it is fetched from its sysroots.json URL and checked against
+#              sysroots.json's sha256 (toolchain.sysroot.*.fetched_from
+#              records which), and taken from the store once it is listed.
 #
 # Layout (everything under OAM_V8_WORK; nothing is written elsewhere except
 # the checkout's own gitignored download dirs and, on Windows, a subst drive):
@@ -77,9 +97,12 @@
 #   $WORK/tools/<triple>      gn + ninja (CIPD packages, from the blobs)
 #   $WORK/cargo-home          an isolated CARGO_HOME (no config.toml allowed)
 #   $WORK/t/<triple>          an isolated CARGO_TARGET_DIR (must be fresh)
+#   $WORK/pf/<triple>         --preflight's CARGO_TARGET_DIR (wiped each run)
 #   $WORK/meta/<triple>       scratch for this script (python venv, ...)
 #   $WORK/dist/<triple>       THE OUTPUTS: the .gz, the binding, provenance,
-#                             the manifest fragment, args.gn, the build log
+#                             SHA256SUMS.<triple> (the release's fragment),
+#                             the oam pin fragment, args.gn, the build log;
+#                             --preflight writes only dist/<triple>/preflight
 #   $WORK/.build-v8.lock      held for the whole run: one build per work root
 #                             at a time (see "One build per work root" below)
 #
@@ -88,15 +111,25 @@
 #   OAM_V8_REF                required: the commit (or tag) the checkout must
 #                             sit on; HEAD must equal <ref>^{commit}
 #   OAM_V8_PATCHES            patch series dir (default: <support>/patches,
-#                             where <support> is $SRC/oam when the checkout
-#                             carries it, else this script's dir):
+#                             where <support> is $SRC/scripts when the
+#                             checkout carries this script, else this
+#                             script's dir):
 #                             <submodule path>/NNNN-*.patch, applied in
 #                             C-locale order to that submodule on every triple
 #   OAM_V8_CIPD_PINS          gn/ninja instance pins (default:
 #                             <support>/cipd-pins.tsv)
-#   OAM_V8_RUST_TOOLCHAIN     X.Y.Z (default: the checkout's
-#                             rust-toolchain.toml channel -- what upstream
-#                             builds its release with)
+#   OAM_V8_RUST_TOOLCHAIN     X.Y.Z (default 1.100.0: the toolchain that
+#                             built v150.89.0, oam's pin. The checkout's
+#                             rust-toolchain.toml says 1.91.0, upstream's
+#                             development pin, and is not used)
+#   OAM_V8_JOBS               parallel jobs for cargo and (through cargo's
+#                             NUM_JOBS) ninja; default $CARGO_BUILD_JOBS when
+#                             set (read before the scrub), else 4. A V8
+#                             build at full width can exhaust a shared box's
+#                             memory; v150.89.0 was built at 4 or less
+#   OAM_V8_NICE=0             do not lower this run's priority (default: nice
+#                             10 on macOS/Linux, BelowNormal on Windows,
+#                             which every child process inherits)
 #   OAM_V8_LIBCLANG_PATH      dir holding libclang for bindgen (default: per
 #                             triple, see "libclang" below)
 #   OAM_V8_ORIGIN_ALLOW       space-separated URL prefixes a submodule's
@@ -115,20 +148,24 @@
 #                             build itself is pointed at a local verified
 #                             copy of it, since update.py checks no hash
 #   OAM_V8_SUBST_DRIVE        Windows: drive letter for the short path
-#                             (default V)
+#                             (default V; "none" builds in OAM_V8_WORK as
+#                             it is, still under the MAX_PATH budget check)
 #   OAM_V8_REUSE_TARGET=1     allow a non-empty target dir (provenance then
 #                             says "incremental": true)
 #   OAM_V8_ALLOW_CARGO_CONFIG=1  allow a .cargo/config(.toml) above the
 #                             checkout (its sha256 is recorded)
 #   OAM_V8_SKIP_SMOKE=1       skip the link-and-run check of the assets
+#                             (always skipped for the lib-only aarch64-linux
+#                             cross build)
 #   OAM_V8_HOST_NOTE          free text recorded as host.note (e.g. "debian:12
 #                             container, Lima vz VM, Rosetta")
 #
 # Needs: bash 3.2+ (macOS /bin/bash is fine), git, python3 (with the venv
 # module), curl, gzip, sha256sum or shasum, rustup; Windows: Git Bash,
-# cygpath, vswhere, VS Build Tools with the target's VC tools, an arm64
-# LLVM (clang on PATH) for the arm64 triple's libclang; macOS: an arm64 Mac,
-# full Xcode selected with xcode-select, and (x86_64 smoke) Rosetta 2.
+# cygpath, vswhere, VS Build Tools with the VC tools for the host and the
+# target, an arm64 LLVM (clang on PATH) for bindgen on an arm64 host; macOS:
+# an arm64 Mac, full Xcode selected with xcode-select, and (x86_64 smoke)
+# Rosetta 2; Linux: an x86_64 host for both triples.
 #
 # Failure model: a bad input or host stops the script before the build
 # (die). After the build, a check that fails is a PROBLEM: the outputs and
@@ -136,6 +173,7 @@
 # hours of build are inspectable, and the script exits 1. release-v8.md's
 # gate refuses any provenance whose build.problems is not empty. Exit 0
 # means every output exists, was hashed, and (unless skipped) linked and ran.
+# --preflight: exit 0 means every pre-ninja check passed and gn gen ran.
 # =============================================================================
 set -euo pipefail
 
@@ -150,9 +188,17 @@ step() { printf '\n== %s: %s\n' "$PROG" "$*"; }
 note() { printf '   %s\n' "$*"; }
 warn() { echo "$PROG: WARNING: $*" >&2; }
 
+PREFLIGHT=0
+if [ "${1:-}" = --preflight ]; then PREFLIGHT=1; shift; fi
 TRIPLE="${1:-}"
-[ -n "$TRIPLE" ] || die "usage: build-v8.sh <triple>  (see the header for the supported triples)"
-[ "$#" -eq 1 ] || die "exactly one argument: the target triple"
+[ -n "$TRIPLE" ] || die "usage: build-v8.sh [--preflight] <triple>  (see the header for the supported triples)"
+[ "$#" -eq 1 ] || die "usage: build-v8.sh [--preflight] <triple>: exactly one triple"
+
+# Read before the scrub below unsets every CARGO_* variable: an operator (or
+# Yaw's shell, which sets CARGO_BUILD_JOBS=2) that already caps cargo's width
+# keeps that cap unless OAM_V8_JOBS says otherwise.
+JOBS="${OAM_V8_JOBS:-${CARGO_BUILD_JOBS:-4}}"
+[[ "$JOBS" =~ ^[1-9][0-9]*$ ]] || die "OAM_V8_JOBS / CARGO_BUILD_JOBS must be a positive integer, got '$JOBS'"
 
 # --- the environment, scrubbed before anything runs --------------------------
 # Everything v8's build.rs reads (its rerun-if-env-changed list), what bindgen,
@@ -182,37 +228,94 @@ for p in "${path_parts[@]}"; do
   done
 done
 
+# --- the host ---------------------------------------------------------------
+case "$(uname -s)" in
+  MINGW* | MSYS*) HOST_OS=windows ;;
+  Darwin)         HOST_OS=darwin ;;
+  Linux)          HOST_OS=linux ;;
+  *)              die "unsupported host OS: $(uname -s)" ;;
+esac
+# The NATIVE cpu. On an arm64 Windows box, Git Bash and Windows PowerShell
+# 5.1 are x64 processes under emulation: uname -m, PROCESSOR_ARCHITECTURE
+# and RuntimeInformation.OSArchitecture all say x64 there. The system
+# environment in the registry names the machine's own architecture.
+case "$HOST_OS" in
+  windows)
+    HOST_CPU="$(MSYS2_ARG_CONV_EXCL='*' reg query 'HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment' /v PROCESSOR_ARCHITECTURE 2>/dev/null \
+      | tr -d '\r' | awk '$1 == "PROCESSOR_ARCHITECTURE" { print $3 }')"
+    case "$HOST_CPU" in
+      ARM64) HOST_CPU=arm64 ;;
+      AMD64) HOST_CPU=x64 ;;
+      *) die "cannot tell this Windows host's native cpu (registry PROCESSOR_ARCHITECTURE = '$HOST_CPU')" ;;
+    esac ;;
+  darwin)
+    # Both mac triples are built on an arm64 Mac by native arm64 tools. Also
+    # refuses a shell that itself runs under Rosetta (uname -m says x86_64
+    # there): every child would inherit the translation.
+    [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" = 1 ] \
+      || die "$TRIPLE is built on an arm64 Mac (x86_64 as a cross build from it); this Mac is not arm64"
+    [ "$(uname -m)" = arm64 ] \
+      || die "this shell runs as $(uname -m) (under Rosetta?); run build-v8.sh from a native arm64 shell -- the x86_64 triple is a cross build, not a Rosetta build"
+    HOST_CPU=arm64 ;;
+  linux)
+    case "$(uname -m)" in
+      x86_64)  HOST_CPU=x64 ;;
+      aarch64) HOST_CPU=arm64 ;;
+      *) die "unsupported linux host cpu $(uname -m)" ;;
+    esac ;;
+esac
+
 # --- per-triple facts --------------------------------------------------------
 # OSK        os class
 # LIBFILE    the static lib name in gn_out/obj
-# ASSET_LIB  the release asset name of the decompressed lib (v8-mirror.sh)
-# CLANG_HOST the v8/DEPS / CDS host dir of Chromium's clang package
+# ASSET_LIB  the release asset name of the decompressed lib
+# CLANG_HOST the v8/DEPS / CDS host dir of Chromium's clang package (the
+#            HOST's: clang runs on the build host)
 # RT_OS/CPU  what tools/rust_toolchain.py evaluates DEPS conditions with
-# CIPD_*     the CIPD platforms for gn and ninja (DEPS: gn is windows-amd64
-#            on every Windows host; ninja has a native windows-arm64)
-# VC_COMPONENTS the vswhere -requires list (the arm64 target's GN host tools
-#            are x64 and link the x64 MSVC libs, so it needs both)
+#            (the host's; on arm64 Windows DEPS maps it to the Win object)
+# CIPD_*     the CIPD platforms for gn and ninja (gn is windows-amd64 on every
+#            Windows host: CIPD has no windows-arm64 gn; ninja is native)
+# VC_COMPONENTS the vswhere -requires list: the host's VC tools (cargo links
+#            the build scripts for the host), the target's, and x86.x64 on
+#            every Windows host (the GN host tools are x64: gn is x64)
 # EMULATED   what runs translated on this host class (recorded, not inferred)
-# HOST_TRIPLE the Rust host toolchain's triple: TRIPLE, except for the one
-#            cross build (mac x86_64, built by the arm64 toolchain)
+# HOST_TRIPLE the Rust host toolchain's triple; != TRIPLE for a cross build
 # GN_TARGET_CPU what gn.effective.target_cpu must come out as
-# GN_ARGS_ENV GN_ARGS for build.rs (use_sysroot on Linux; target_cpu for the
-#            mac cross build, which build.rs does not set for x86_64)
+# GN_ARGS_ENV GN_ARGS for build.rs (use_sysroot for native linux x64;
+#            target_cpu for the x64 cross builds, which build.rs does not set)
+# SYSROOTS   Debian sysroots to install before the build ("<key>:<arch>")
+# LIBONLY    1: the host can neither link nor run a target binary; no smoke
 VC_COMPONENTS=""
 GN_ARGS_ENV=""
 HOST_TRIPLE="$TRIPLE"
+SYSROOTS=""
+LIBONLY=0
+VC_ARM64=Microsoft.VisualStudio.Component.VC.Tools.ARM64
+VC_X64=Microsoft.VisualStudio.Component.VC.Tools.x86.x64
 case "$TRIPLE" in
   aarch64-pc-windows-msvc)
+    [ "$HOST_OS:$HOST_CPU" = windows:arm64 ] || die "$TRIPLE is built natively on an arm64 Windows host (this is $HOST_OS/$HOST_CPU)"
     OSK=windows; LIBFILE=rusty_v8.lib; CLANG_HOST=Win; RT_OS=win; RT_CPU=arm64; GN_TARGET_CPU=arm64
     CIPD_GN=windows-amd64; CIPD_NINJA=windows-arm64
-    VC_COMPONENTS="Microsoft.VisualStudio.Component.VC.Tools.ARM64 Microsoft.VisualStudio.Component.VC.Tools.x86.x64"
+    VC_COMPONENTS="$VC_ARM64 $VC_X64"
     EMULATED="gn (windows-amd64), Chromium clang-cl/lld-link (Win x64 package) and every GN host tool (host_cpu=x64) under Windows x64 emulation" ;;
   x86_64-pc-windows-msvc)
-    OSK=windows; LIBFILE=rusty_v8.lib; CLANG_HOST=Win; RT_OS=win; RT_CPU=x64; GN_TARGET_CPU=x64
-    CIPD_GN=windows-amd64; CIPD_NINJA=windows-amd64
-    VC_COMPONENTS="Microsoft.VisualStudio.Component.VC.Tools.x86.x64"
-    EMULATED="when the host is arm64: cargo, rustc, the build scripts, gn, ninja, clang-cl and every GN tool under Windows x64 emulation" ;;
+    [ "$HOST_OS" = windows ] || die "$TRIPLE is built on a Windows host (this is $HOST_OS)"
+    OSK=windows; LIBFILE=rusty_v8.lib; CLANG_HOST=Win; RT_OS=win; GN_TARGET_CPU=x64
+    CIPD_GN=windows-amd64
+    if [ "$HOST_CPU" = arm64 ]; then
+      # v150.89.0's recipe: a cross build from the arm64 box.
+      HOST_TRIPLE=aarch64-pc-windows-msvc; RT_CPU=arm64; CIPD_NINJA=windows-arm64
+      GN_ARGS_ENV='target_cpu="x64"'
+      VC_COMPONENTS="$VC_ARM64 $VC_X64"
+      EMULATED="gn (windows-amd64), Chromium clang-cl/lld-link (Win x64 package) and every GN tool under Windows x64 emulation; cargo, rustc, the build scripts, ninja and bindgen run native arm64"
+    else
+      RT_CPU=x64; CIPD_NINJA=windows-amd64
+      VC_COMPONENTS="$VC_X64"
+      EMULATED="none"
+    fi ;;
   aarch64-apple-darwin)
+    [ "$HOST_OS" = darwin ] || die "$TRIPLE is built on an arm64 Mac (this is $HOST_OS)"
     OSK=darwin; LIBFILE=librusty_v8.a; CLANG_HOST=Mac_arm64; RT_OS=mac; RT_CPU=arm64; GN_TARGET_CPU=arm64
     CIPD_GN=mac-arm64; CIPD_NINJA=mac-arm64
     EMULATED="none" ;;
@@ -221,20 +324,34 @@ case "$TRIPLE" in
     # Mac_arm64 Rust toolchain, arm64 gn/ninja, the arm64 Rust toolchain.
     # build.rs pushes host_cpu="arm64" (its own cfg is the arm64 host) and
     # nothing for an x86_64 target, so target_cpu comes from GN_ARGS.
+    [ "$HOST_OS" = darwin ] || die "$TRIPLE is built on an arm64 Mac, as a cross build (this is $HOST_OS)"
     OSK=darwin; LIBFILE=librusty_v8.a; CLANG_HOST=Mac_arm64; RT_OS=mac; RT_CPU=arm64; GN_TARGET_CPU=x64
     HOST_TRIPLE=aarch64-apple-darwin
     GN_ARGS_ENV='target_cpu="x64"'
     CIPD_GN=mac-arm64; CIPD_NINJA=mac-arm64
     EMULATED="none in the build (cross build from the arm64 host); the smoke binary, when the smoke runs, runs under Rosetta 2 (host.emulation records whether it did)" ;;
   x86_64-unknown-linux-gnu)
+    [ "$HOST_OS:$HOST_CPU" = linux:x64 ] || die "$TRIPLE is built on an x86_64 Linux host (this is $HOST_OS/$HOST_CPU)"
     OSK=linux; LIBFILE=librusty_v8.a; CLANG_HOST=Linux_x64; RT_OS=linux; RT_CPU=x64; GN_TARGET_CPU=x64
     CIPD_GN=linux-amd64; CIPD_NINJA=linux-amd64
     # oam_v8's .gn sets use_sysroot=false and build.rs installs a sysroot
-    # only for arm targets; step 5 installs Chromium's pinned amd64 image.
+    # only for arm targets; the amd64 image is installed below.
     GN_ARGS_ENV="use_sysroot=true"
+    SYSROOTS="bullseye_amd64:amd64"
     EMULATED="see host.emulation (an x86_64 container on an arm64 VM runs everything translated)" ;;
   aarch64-unknown-linux-gnu)
-    die "aarch64-unknown-linux-gnu: v8/DEPS has no Linux_arm64 clang package, so there is no native arm64 Linux build of Chromium's toolchain. Not built here (release-v8.md, Open decisions)" ;;
+    # v150.89.0's recipe: the x86_64 container cross-builds the lib only.
+    # v8/DEPS has no Linux_arm64 clang package, so there is no native arm64
+    # Linux build of Chromium's toolchain to run on an arm64 host.
+    [ "$HOST_OS:$HOST_CPU" = linux:x64 ] || die "$TRIPLE is a cross build from an x86_64 Linux host (this is $HOST_OS/$HOST_CPU; v8/DEPS has no Linux_arm64 clang)"
+    OSK=linux; LIBFILE=librusty_v8.a; CLANG_HOST=Linux_x64; RT_OS=linux; RT_CPU=x64; GN_TARGET_CPU=arm64
+    HOST_TRIPLE=x86_64-unknown-linux-gnu
+    CIPD_GN=linux-amd64; CIPD_NINJA=linux-amd64
+    # build.rs sets target_cpu="arm64" + use_sysroot=true and runs
+    # install-sysroot.py for arm64 AND amd64 (host tools): both go first.
+    SYSROOTS="bullseye_arm64:arm64 bullseye_amd64:amd64"
+    LIBONLY=1
+    EMULATED="see host.emulation (cross build; nothing aarch64 runs)" ;;
   *) die "unsupported triple '$TRIPLE'" ;;
 esac
 case "$LIBFILE" in
@@ -244,24 +361,8 @@ esac
 ASSET_GZ="${ASSET_LIB}.gz"
 ASSET_BIND="src_binding_release_${TRIPLE}.rs"
 ASSET_PROV="provenance_release_${TRIPLE}.json"
-
-# --- host OS sanity ----------------------------------------------------------
-case "$(uname -s)" in
-  MINGW* | MSYS*) HOST_OS=windows ;;
-  Darwin)         HOST_OS=darwin ;;
-  Linux)          HOST_OS=linux ;;
-  *)              die "unsupported host OS: $(uname -s)" ;;
-esac
-[ "$HOST_OS" = "$OSK" ] || die "$TRIPLE is built on a $OSK host; this is $HOST_OS (see the header for each triple's host)"
-if [ "$HOST_OS" = darwin ]; then
-  # Both mac triples are built on an arm64 Mac by native arm64 tools. Also
-  # refuses a shell that itself runs under Rosetta (uname -m says x86_64
-  # there): every child would inherit the translation.
-  [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" = 1 ] \
-    || die "$TRIPLE is built on an arm64 Mac (x86_64 as a cross build from it); this Mac is not arm64"
-  [ "$(uname -m)" = arm64 ] \
-    || die "this shell runs as $(uname -m) (under Rosetta?); run build-v8.sh from a native arm64 shell -- the x86_64 triple is a cross build, not a Rosetta build"
-fi
+ASSET_SUMS="SHA256SUMS.${TRIPLE}"
+CROSS=false; [ "$HOST_TRIPLE" = "$TRIPLE" ] || CROSS=true
 
 # Path spellings: native tools on Windows want C:/... (mixed) or C:\...
 mpath() { if [ "$HOST_OS" = windows ]; then cygpath -m "$1"; else printf '%s\n' "$1"; fi; }
@@ -286,6 +387,23 @@ command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 \
   || die "neither sha256sum nor shasum is on PATH"
 
 T_START="$(date +%s)"
+
+# A V8 build is hours of every core; it should not starve the box. On
+# Windows the priority class is lowered on this shell's own process (Git
+# Bash's winpid): BelowNormal is inherited by every process it starts.
+RUN=()
+if [ "${OAM_V8_NICE:-1}" != 0 ]; then
+  if [ "$HOST_OS" = windows ]; then
+    winpid="$(cat "/proc/$$/winpid" 2>/dev/null || true)"
+    if [ -n "$winpid" ] && powershell -NoProfile -Command "(Get-Process -Id $winpid).PriorityClass = 'BelowNormal'" >/dev/null 2>&1; then
+      note "priority: BelowNormal (inherited by the build)"
+    else
+      warn "could not lower this run's priority (OAM_V8_NICE=0 silences this)"
+    fi
+  else
+    RUN=(nice -n 10)
+  fi
+fi
 
 # --- work root (and the Windows short path) ----------------------------------
 [ -n "${OAM_V8_WORK:-}" ] || die "OAM_V8_WORK is not set (the work root; the checkout must be at \$OAM_V8_WORK/src)"
@@ -344,7 +462,10 @@ else
   die "the work root $WORK_REAL is locked by another build-v8.sh run (${owner:-no owner file}), $state. Builds that share an OAM_V8_WORK must run one after the other. If no build is using it, delete $LOCK_DIR and run again"
 fi
 
-if [ "$HOST_OS" = windows ]; then
+if [ "$HOST_OS" = windows ] && [ "${OAM_V8_SUBST_DRIVE:-V}" = none ]; then
+  step "Windows short path"
+  note "OAM_V8_SUBST_DRIVE=none: building in $(mpath "$WORK") as it is (the MAX_PATH budget is still checked)"
+elif [ "$HOST_OS" = windows ]; then
   step "Windows short path"
   # ninja is not long-path aware: Phase 0 died opening a 268-character .ninja
   # path with LongPathsEnabled=1. Build through a subst drive mapped to WORK.
@@ -372,16 +493,21 @@ SRC="$WORK/src"
 DL="$WORK/dl"
 TOOLS="$WORK/tools/$TRIPLE"
 CHOME="$WORK/cargo-home"
-CT="$WORK/t/$TRIPLE"
 META="$WORK/meta/$TRIPLE"
-DIST="$WORK/dist/$TRIPLE"
+if [ "$PREFLIGHT" = 1 ]; then
+  # Its own target dir (wiped each run) and dist subdir: a preflight never
+  # touches a real build's target dir or outputs.
+  CT="$WORK/pf/$TRIPLE"
+  DIST="$WORK/dist/$TRIPLE/preflight"
+  rm -rf "$CT" "$DIST"
+else
+  CT="$WORK/t/$TRIPLE"
+  DIST="$WORK/dist/$TRIPLE"
+fi
 LOG="$DIST/build.log"
-[ -f "$SRC/Cargo.toml" ] || die "no checkout at $SRC. Make one with LF line endings and long paths (Windows' scoop git sets core.autocrlf=true system-wide; the -c and config lines override it):
-  git init $WORK_REAL/src && cd $WORK_REAL/src
-  git config core.autocrlf false && git config core.longpaths true
-  git remote add origin https://github.com/YawLabs/oam_v8
-  git fetch --depth 1 origin <commit>  &&  git checkout --detach FETCH_HEAD
-  git -c core.autocrlf=false -c core.longpaths=true submodule update --init --recursive --depth 1"
+[ -f "$SRC/Cargo.toml" ] || die "no checkout at $SRC. Make one with LF line endings and long paths (Windows' scoop git sets core.autocrlf=true system-wide, and core.eol defaults to native = CRLF for 'text=auto' files, as in dragonbox; the -c options override both, and pass to the submodule clones):
+  git -c core.autocrlf=false -c core.eol=lf -c core.longpaths=true clone --depth 1 --branch <tag> \\
+      --recurse-submodules --shallow-submodules https://github.com/YawLabs/oam_v8 $WORK_REAL/src"
 mkdir -p "$DL" "$TOOLS" "$CHOME" "$CT" "$META" "$DIST"
 rm -f "$META"/*.tsv "$META/problems.txt"
 
@@ -554,11 +680,14 @@ def cmd_sysroot_json(src_json, key, url_prefix, out):
     if key not in d:
         sys.exit('%s has no %s' % (src_json, key))
     e = dict(d[key])
+    upstream = e['URL']
     e['URL'] = url_prefix
     with open(out, 'w', encoding='utf-8', newline='\n') as f:
         json.dump({key: e}, f, indent=4, sort_keys=True)
         f.write('\n')
-    print(e['Sha256Sum'])
+    # sha256, the upstream URL prefix (what build.rs's own install-sysroot.py
+    # run compares .stamp with), the sysroot dir name
+    print('%s\t%s\t%s' % (e['Sha256Sum'], upstream, e['SysrootDir']))
 
 def cmd_file_url(path):
     # A file:// URL urllib.request opens on this OS (C:/x -> file:///C:/x).
@@ -723,14 +852,18 @@ fact schema_version 1
 fact target "$TRIPLE"
 fact profile release
 fact features "default"
+fact build.mode "$([ "$PREFLIGHT" = 1 ] && echo preflight || echo full)"
+fact build.jobs "$JOBS"
 [ -z "${OAM_V8_HOST_NOTE:-}" ] || fact host.note "$OAM_V8_HOST_NOTE"
 fact host.emulated "$EMULATED"
 fact paths.work "$(mpath "$WORK_REAL")"
 fact paths.work_as_built "$(mpath "$WORK")"
 
 # --- the support files: patches, CIPD pins, this script ----------------------
-# They decide bytes, so they belong to the source commit: oam_v8's oam/ dir.
-if [ -d "$SRC/oam" ]; then SUPPORT="$SRC/oam"; else SUPPORT="$SCRIPT_DIR"; fi
+# They decide bytes, so they belong to the source commit: oam_v8's scripts/.
+# A checkout older than this script (v150.89.0 itself) has none; the copies
+# beside this script are used and recorded as "external".
+if [ -f "$SRC/scripts/build-v8.sh" ]; then SUPPORT="$SRC/scripts"; else SUPPORT="$SCRIPT_DIR"; fi
 PATCHES="${OAM_V8_PATCHES:-$SUPPORT/patches}"
 [ ! -e "$PATCHES" ] || PATCHES="$(cd "$PATCHES" && pwd)"
 PINS="${OAM_V8_CIPD_PINS:-$SUPPORT/cipd-pins.tsv}"
@@ -747,11 +880,11 @@ fact build.patches_origin "$(in_src "$PATCHES")"
 fact build.cipd_pins_origin "$(in_src "$PINS")"
 fact build.cipd_pins_sha256 "$(sha256_of "$PINS")"
 fact build.script_sha256 "$(sha256_of "$SCRIPT_PATH")"
-if [ -f "$SRC/oam/build-v8.sh" ]; then
-  if [ "$(sha256_of "$SRC/oam/build-v8.sh")" = "$(sha256_of "$SCRIPT_PATH")" ]; then
+if [ -f "$SRC/scripts/build-v8.sh" ]; then
+  if [ "$(sha256_of "$SRC/scripts/build-v8.sh")" = "$(sha256_of "$SCRIPT_PATH")" ]; then
     fact build.script_origin source
   else
-    fact build.script_origin "differs from \$SRC/oam/build-v8.sh"
+    fact build.script_origin "differs from \$SRC/scripts/build-v8.sh"
   fi
 else
   fact build.script_origin external
@@ -759,7 +892,7 @@ fi
 
 # --- 1. the checkout ---------------------------------------------------------
 step "checkout: commit, identity, submodules, line endings, cleanliness"
-git_() { git -C "$1" -c core.autocrlf=false -c core.longpaths=true -c core.quotepath=false "${@:2}"; }
+git_() { git -C "$1" -c core.autocrlf=false -c core.eol=lf -c core.longpaths=true -c core.quotepath=false "${@:2}"; }
 
 VERSION="$(sed -n 's/^version = "\([0-9][0-9.]*\)"$/\1/p' "$SRC/Cargo.toml" | head -n1)"
 [ -n "$VERSION" ] || die "cannot read the package version from $SRC/Cargo.toml"
@@ -846,8 +979,12 @@ note "${#SUBS[@]} submodules at their pinned commits"
 # Line endings, ignored content and MAX_PATH, per repo. A CRLF checkout of an
 # LF-indexed file is a different source tree (V8 embeds some sources), even
 # when git status calls it clean: Phase 0's Windows box has core.autocrlf=true
-# in the system gitconfig. Files whose attributes ask for eol=crlf are CRLF on
-# every OS and are not a divergence.
+# in the system gitconfig, and with core.autocrlf=false a 'text=auto' file
+# still follows core.eol (native = CRLF on Windows): third_party/dragonbox's
+# `* text=auto` gave 18 CRLF files (docs, CI, ryu test sources; no header V8
+# compiles: dragonbox pins *.h/*.cc to eol=lf) in v150.89.0's Windows
+# checkouts. Files whose attributes ask for eol=crlf are CRLF on every OS and
+# are not a divergence.
 LONGEST_REL=0
 LONGEST_PATH=""
 # Gitignored paths this script itself replaces before the build (it rm -rf's
@@ -867,7 +1004,7 @@ check_repo_files() { # check_repo_files <dir> <prefix>
   crlf="$(awk -F'\t' '$1 ~ /^i\/lf / && $1 ~ / w\/crlf / && $1 !~ /eol=crlf/ { print $2; if (++n == 5) exit }' "$META/eol.txt")"
   [ -z "$crlf" ] || die "$d has LF files checked out as CRLF (core.autocrlf), e.g.:
 $crlf
-re-make the checkout with core.autocrlf=false (see the clone recipe: run this script with no checkout for it).
+re-make the checkout with -c core.autocrlf=false -c core.eol=lf (see the clone recipe: run this script with no checkout for it).
 A CRLF checkout does build (Phase 0's Windows one did), but it is a different source tree from every other host's"
   ign="$(git_ "$d" status --porcelain --ignored --ignore-submodules=all --untracked-files=normal | sed -n 's/^!! //p')"
   if [ -n "$ign" ]; then
@@ -954,10 +1091,10 @@ fi
 
 # --- 3. host toolchain checks ------------------------------------------------
 step "host toolchain"
-RUST_VER="${OAM_V8_RUST_TOOLCHAIN:-}"
-if [ -z "$RUST_VER" ]; then
-  RUST_VER="$(sed -n 's/^channel *= *"\([0-9][0-9.]*\)".*/\1/p' "$SRC/rust-toolchain.toml" | tail -n1)"
-fi
+# v150.89.0 was built with 1.100.0 on every host (oam's pin). The checkout's
+# rust-toolchain.toml channel is upstream's development pin (1.91.0 at
+# v150.89.0) and is deliberately not read: RUSTUP_TOOLCHAIN overrides it.
+RUST_VER="${OAM_V8_RUST_TOOLCHAIN:-1.100.0}"
 [[ "$RUST_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "Rust toolchain must be an exact X.Y.Z (got '$RUST_VER')"
 RUST_TC="${RUST_VER}-${HOST_TRIPLE}"
 # rustfmt is a byte input: bindgen formats src_binding.rs with it, and when it
@@ -968,7 +1105,8 @@ if ! rustup run "$RUST_TC" rustc -V >/dev/null 2>&1; then
     || die "rustup toolchain install $RUST_TC failed"
 fi
 if [ "$HOST_TRIPLE" != "$TRIPLE" ]; then
-  # The cross build's target std (mac x86_64 from the arm64 toolchain).
+  # The cross build's target std (x86_64 mac/windows from the arm64
+  # toolchain, aarch64 linux from the x86_64 one).
   rustup target add --toolchain "$RUST_TC" "$TRIPLE" >/dev/null \
     || die "rustup target add --toolchain $RUST_TC $TRIPLE failed"
 fi
@@ -1131,6 +1269,21 @@ blob_fetch() {
   fi
   printf '%s\n' "$dest"
 }
+# upstream_fetch <release>/<asset> <upstream url> <sha256 pinned in source>:
+# for an asset the store does not carry yet (a STORE GAP, warned about by
+# the caller). Same local layout as blob_fetch; only the source pin checks it.
+upstream_fetch() {
+  local rel="$1" url="$2" want="$3" dest got
+  dest="$BL/$rel"
+  mkdir -p "$(dirname "$dest")"
+  if [ ! -f "$dest" ] || [ "$(sha256_of "$dest")" != "$want" ]; then
+    rm -f "$dest" "$dest.partial"
+    curl -fsSL --retry 2 -o "$dest.partial" "$url" || { echo "$PROG: FAIL: download failed: $url" >&2; return 1; }
+    got="$(sha256_of "$dest.partial")"
+    [ "$got" = "$want" ] || { rm -f "$dest.partial"; echo "$PROG: FAIL: $url hashes to $got, pinned $want" >&2; return 1; }
+    mv -f "$dest.partial" "$dest"
+  fi
+}
 
 step "gn + ninja (CIPD packages from the mirror, pinned by instance id = package sha256)"
 GN_VERSION="$(helper var "$(mpath "$SRC")" gn_version | tr -d '\r')"
@@ -1213,19 +1366,25 @@ note "$rt_obj sha256 $rt_want (unpacked afresh)"
 
 # --- libclang for bindgen ----------------------------------------------------
 # src_binding.rs is bindgen's output and is pinned by hash, so the libclang
-# that produced it is a byte input. Defaults, per triple:
-#   linux x64, windows x64  Chromium's Rust toolchain's libclang (pinned by
+# that produced it is a byte input. Defaults, per HOST (bindgen runs in the
+# build script, on the build host, so the host decides what can be loaded):
+#   linux (both triples)    Chromium's Rust toolchain's libclang (pinned by
 #                           the v8/DEPS sha256 above). Chromium's 'libclang'
 #                           clang package holds only python bindings. This
 #                           libclang has no clang resource dir beside it, so
 #                           bindgen gets -resource-dir=<the verified clang
-#                           package's lib/clang/<major>> (Phase 0, linux:
-#                           measured; that build then succeeded).
-#   windows arm64           the host's (arm64) libclang on PATH: Chromium's
-#                           Win toolchain is x64 only, and an arm64 build
-#                           script cannot load an x64 DLL. Not pinned;
-#                           recorded with its origin. (Phase 0's arm64
-#                           build found the scoop arm64 LLVM this way.)
+#                           package's lib/clang/<major>>; the aarch64 cross
+#                           build also gets --sysroot=<the arm64 sysroot>
+#                           (the x86_64 container's /usr/include lacks the
+#                           aarch64 bits/ headers: 'bits/wordsize.h' not
+#                           found). Both are v150.89.0's recipe.
+#   windows, arm64 host     the host's (arm64) libclang, from clang on PATH,
+#   (both triples)          as v150.89.0's builds found it: Chromium's Win
+#                           toolchain is x64 only, and the arm64 build script
+#                           cannot load an x64 DLL. Not pinned; recorded
+#                           with its origin and sha256.
+#   windows, x64 host       Chromium's Rust toolchain's libclang.dll with
+#                           the resource dir, as on linux (not measured).
 #   macOS (both triples)    the Xcode toolchain's (upstream's choice); the
 #                           x86_64 cross build's bindgen runs on the arm64
 #                           host, so the arm64 slice is the one loaded.
@@ -1235,14 +1394,14 @@ LIBCLANG_ORIGIN=""
 if [ -n "${OAM_V8_LIBCLANG_PATH:-}" ]; then
   LIBCLANG_DIR="$(upath "$OAM_V8_LIBCLANG_PATH")"; LIBCLANG_ORIGIN="operator (OAM_V8_LIBCLANG_PATH)"
 else
-  case "$TRIPLE" in
-    x86_64-unknown-linux-gnu) LIBCLANG_DIR="$rt_dir/lib"; LIBCLANG_ORIGIN="chromium-rust-toolchain" ;;
-    x86_64-pc-windows-msvc)   LIBCLANG_DIR="$rt_dir/bin"; LIBCLANG_ORIGIN="chromium-rust-toolchain" ;;
-    aarch64-pc-windows-msvc)
+  case "$HOST_OS:$HOST_CPU" in
+    linux:*)     LIBCLANG_DIR="$rt_dir/lib"; LIBCLANG_ORIGIN="chromium-rust-toolchain" ;;
+    windows:x64) LIBCLANG_DIR="$rt_dir/bin"; LIBCLANG_ORIGIN="chromium-rust-toolchain" ;;
+    windows:arm64)
       c="$(command -v clang 2>/dev/null || true)"
-      [ -n "$c" ] || die "no clang on PATH for the arm64 build's libclang (Chromium's Win toolchain is x64 only); install an arm64 LLVM or set OAM_V8_LIBCLANG_PATH"
+      [ -n "$c" ] || die "no clang on PATH for bindgen's arm64 libclang (Chromium's Win toolchain is x64 only); install an arm64 LLVM or set OAM_V8_LIBCLANG_PATH"
       LIBCLANG_DIR="$(dirname "$c")"; LIBCLANG_ORIGIN="host" ;;
-    *-apple-darwin)
+    darwin:*)
       LIBCLANG_DIR="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib"; LIBCLANG_ORIGIN="xcode" ;;
   esac
 fi
@@ -1289,33 +1448,63 @@ fact toolchain.libclang.sha256 "$(sha256_of "$LIBCLANG_FILE")"
 fact toolchain.libclang.clang_version "$libclang_ver"
 note "libclang: $LIBCLANG_FILE ($LIBCLANG_ORIGIN)${BINDGEN_ARGS:+, $BINDGEN_ARGS}"
 
-if [ "$OSK" = linux ]; then
-  step "Chromium Debian sysroot (pinned by sysroots.json sha256)"
-  # oam_v8's .gn sets use_sysroot=false and build.rs installs a sysroot only
-  # for arm targets, so a native x64 build would compile against the HOST's
-  # glib headers (Phase 0: the release container has no glib-2.0.pc). Use
-  # Chromium's pinned image, from the mirror's sysroots release (assets named
-  # by sha256, as in chrome-linux-sysroot). install-sysroot.py runs on a
-  # one-entry copy of sysroots.json whose URL is the verified local copy, so
-  # it re-checks the Sha256Sum on the bytes it unpacks. The dir is gitignored
-  # and install-sysroot.py skips its download AND its check when .stamp names
-  # the URL, so the dir is removed first: the check always runs.
-  sr_key="bullseye_amd64"
-  sr_dir="$SRC/build/linux/debian_bullseye_amd64-sysroot"
-  sr_json="$META/sysroots.json"
+# --- Debian sysroots (linux) -------------------------------------------------
+# x86_64: oam_v8's .gn sets use_sysroot=false and build.rs installs a sysroot
+# only for arm targets, so a native x64 build would compile against the
+# HOST's glib headers (Phase 0: the release container has no glib-2.0.pc);
+# GN_ARGS use_sysroot=true plus the amd64 image installed here. aarch64
+# (cross): build.rs itself runs install-sysroot.py --arch=arm64 and amd64
+# (it tests for a debian_sid_* dir that never exists, so it always runs the
+# script), which would fetch from Google storage unless each image's .stamp
+# already names the URL it computes.
+#
+# Each image comes from the toolchain store's sysroots release (named by
+# sha256, as in chrome-linux-sysroot) and must hash to sysroots.json's pin.
+# install-sysroot.py runs on a one-entry copy of sysroots.json whose URL is
+# the verified local copy, so it re-checks the Sha256Sum on the bytes it
+# unpacks; the dir is removed first, so that check always runs. Then .stamp
+# is set to the upstream URL + sha256 (the same image, by its pin), so
+# build.rs's own runs return without a download -- checked after the build.
+#
+# STORE GAP: the bullseye arm64 image is not in the store yet. When the
+# manifest does not list sysroots/<sha256>, the image is fetched from its
+# sysroots.json URL and accepted only if it hashes to the sysroots.json pin
+# (toolchain.sysroot.<key>.fetched_from records the upstream URL).
+SYSROOT_ARM64_DIR=""
+if [ -n "$SYSROOTS" ]; then
+  step "Chromium Debian sysroots (pinned by sysroots.json sha256)"
   sr_prefix="$(helper file-url "$(mpath "$BL/sysroots")" | tr -d '\r')"
-  sr_sha="$(helper sysroot-json "$(mpath "$SRC/build/linux/sysroot_scripts/sysroots.json")" "$sr_key" "$sr_prefix" "$(mpath "$sr_json")" | tr -d '\r')" \
-    || die "cannot read $sr_key from build/linux/sysroot_scripts/sysroots.json"
-  blob_fetch "sysroots/$sr_sha" "$sr_sha" >/dev/null || die "sysroot image $sr_sha (above)"
-  rm -rf "$sr_dir"
-  ( cd "$SRC" && "$PY" build/linux/sysroot_scripts/install-sysroot.py --arch=amd64 --sysroots-json-path="$(mpath "$sr_json")" ) \
-    || die "install-sysroot.py --arch=amd64 failed"
-  [ "$(cat "$sr_dir/.stamp" 2>/dev/null || true)" = "$sr_prefix/$sr_sha" ] \
-    || die "$sr_dir/.stamp does not name the verified sysroots.json image $sr_sha"
-  fact toolchain.sysroot.key "$sr_key"
-  fact toolchain.sysroot.sha256 "$sr_sha"
-  fact toolchain.sysroot.fetched_from "$BLOBS/sysroots/$sr_sha"
-  note "$sr_key sha256 $sr_sha (installed afresh)"
+  for sr in $SYSROOTS; do
+    sr_key="${sr%%:*}"; sr_arch="${sr##*:}"
+    sr_json="$META/sysroots-$sr_key.json"
+    IFS="$TAB" read -r sr_sha sr_upstream sr_dirname < <(helper sysroot-json "$(mpath "$SRC/build/linux/sysroot_scripts/sysroots.json")" "$sr_key" "$sr_prefix" "$(mpath "$sr_json")" | tr -d '\r') \
+      || die "cannot read $sr_key from build/linux/sysroot_scripts/sysroots.json"
+    [ -n "$sr_sha" ] && [ -n "$sr_dirname" ] || die "sysroots.json $sr_key: no Sha256Sum / SysrootDir"
+    sr_dir="$SRC/build/linux/$sr_dirname"
+    if awk -v p="sysroots/$sr_sha" '$2 == p || $2 == "*" p { f = 1 } END { exit !f }' "$SUMS"; then
+      blob_fetch "sysroots/$sr_sha" "$sr_sha" >/dev/null || die "sysroot image $sr_key $sr_sha (above)"
+      sr_from="$BLOBS/sysroots/$sr_sha"
+    else
+      upstream_fetch "sysroots/$sr_sha" "$sr_upstream/$sr_sha" "$sr_sha" || die "sysroot image $sr_key $sr_sha (above)"
+      sr_from="$sr_upstream/$sr_sha"
+      warn "STORE GAP: $sr_key ($sr_sha) is not in $BLOBS/manifest/SHA256SUMS; fetched from $sr_upstream and checked against sysroots.json's sha256. Add it to the toolchain store."
+    fi
+    rm -rf "$sr_dir"
+    ( cd "$SRC" && "$PY" build/linux/sysroot_scripts/install-sysroot.py --arch="$sr_arch" --sysroots-json-path="$(mpath "$sr_json")" ) \
+      || die "install-sysroot.py --arch=$sr_arch failed"
+    [ "$(cat "$sr_dir/.stamp" 2>/dev/null || true)" = "$sr_prefix/$sr_sha" ] \
+      || die "$sr_dir/.stamp does not name the verified sysroots.json image $sr_sha"
+    printf '%s' "$sr_upstream/$sr_sha" > "$sr_dir/.stamp"
+    fact "toolchain.sysroot.$sr_key.sha256" "$sr_sha"
+    fact "toolchain.sysroot.$sr_key.fetched_from" "$sr_from"
+    [ "$sr_arch" != arm64 ] || SYSROOT_ARM64_DIR="$sr_dir"
+    note "$sr_key sha256 $sr_sha (installed afresh from $sr_from)"
+  done
+fi
+if [ "$TRIPLE" = aarch64-unknown-linux-gnu ]; then
+  [ -n "$SYSROOT_ARM64_DIR" ] || die "no arm64 sysroot installed"
+  BINDGEN_ARGS="${BINDGEN_ARGS:+$BINDGEN_ARGS }--sysroot=$(mpath "$SYSROOT_ARM64_DIR")"
+  note "bindgen: --sysroot=$(mpath "$SYSROOT_ARM64_DIR")"
 fi
 
 # --- 6. the build environment ------------------------------------------------
@@ -1328,6 +1517,17 @@ export RUSTFMT; RUSTFMT="$(wpath "$RUSTFMT_BIN")"
 export V8_FROM_SOURCE=1
 export GN; GN="$(wpath "$GN_BIN")"
 export NINJA; NINJA="$(wpath "$NINJA_BIN")"
+if [ "$PREFLIGHT" = 1 ]; then
+  # Stop before ninja: build.rs runs gn gen, asserts args.gn exists, then
+  # spawns $NINJA (first `ninja -t graph`). A path that does not exist makes
+  # that spawn fail ("ninja -t graph failed"), so nothing is compiled by
+  # ninja. The real ninja was verified and ran (--version) above.
+  NINJA="$(wpath "$META/preflight-stops-here/ninja$exe")"
+  rm -rf "$META/preflight-stops-here"
+fi
+# cargo's -j; cargo hands it to build.rs as NUM_JOBS, which build.rs passes
+# to ninja as -j. One knob for both.
+export CARGO_BUILD_JOBS="$JOBS"
 export PYTHON; PYTHON="$(wpath "$PY")"
 export PYTHONDONTWRITEBYTECODE=1
 export CDS_CLANG_BUCKET_OVERRIDE="$CDS_URL_LOCAL"
@@ -1343,14 +1543,13 @@ fi
 export SOURCE_DATE_EPOCH; SOURCE_DATE_EPOCH="$(git_ "$SRC" log -1 --format=%ct HEAD)"
 # No Rosetta, no tool wrappers: the mac x86_64 triple is a cross build by
 # native arm64 tools (see the header for why the Rosetta shape was dropped).
-RUN=()
-[ "$OSK" = windows ] || RUN=(nice -n 10)
 fact env.V8_FROM_SOURCE 1
+fact env.CARGO_BUILD_JOBS "$JOBS"
 [ -z "$GN_ARGS_ENV" ] || fact env.GN_ARGS "$GN_ARGS_ENV"
 fact env.SOURCE_DATE_EPOCH "$SOURCE_DATE_EPOCH"
 [ -z "$VS_ENV_NAME" ] || { fact env.vs_install_var "$VS_ENV_NAME"; fact env.DEPOT_TOOLS_WIN_TOOLCHAIN 0; }
 fact env.LIBCLANG_PATH "$(mpath "$LIBCLANG_DIR")"
-[ -z "$BINDGEN_ARGS" ] || fact env.BINDGEN_EXTRA_CLANG_ARGS "-resource-dir=\$META/clang-resource/lib/clang/${RESOURCE_DIR##*/}"
+[ -z "$BINDGEN_ARGS" ] || fact env.BINDGEN_EXTRA_CLANG_ARGS "$BINDGEN_ARGS"
 fact env.RUSTFMT "the toolchain's rustfmt (toolchain.rustfmt)"
 fact env.cds_clang_override "file mirror of the verified toolchain-blobs assets (toolchain.blobs)"
 
@@ -1362,43 +1561,70 @@ fi
 fact build.incremental "$incremental"
 
 # --- 7. build ----------------------------------------------------------------
-step "cargo build (V8_FROM_SOURCE=1) -- log: $LOG"
+if [ "$PREFLIGHT" = 1 ]; then
+  step "cargo build (V8_FROM_SOURCE=1) up to gn gen, -j $JOBS -- log: $(mpath "$LOG")"
+else
+  step "cargo build (V8_FROM_SOURCE=1), -j $JOBS -- log: $(mpath "$LOG")"
+fi
 : > "$LOG"
 T_BUILD="$(date +%s)"
 fact build.started_utc "$(date -u +%FT%TZ)"
 set +e
-( cd "$SRC" && ${RUN[@]+"${RUN[@]}"} "$CARGO_BIN" build --locked --release --lib --target "$TRIPLE" -vv ) >> "$LOG" 2>&1
+( cd "$SRC" && ${RUN[@]+"${RUN[@]}"} "$CARGO_BIN" build --locked --release --lib --target "$TRIPLE" -j "$JOBS" -vv ) >> "$LOG" 2>&1
 rc=$?
 set -e
 T_BUILT="$(date +%s)"
 fact build.finished_utc "$(date -u +%FT%TZ)"
 fact build.cargo_wall_seconds "$(( T_BUILT - T_BUILD ))"
-if [ "$rc" -ne 0 ]; then
+if [ "$PREFLIGHT" = 1 ]; then
+  # Expected: build.rs got through gn gen and died spawning the absent ninja.
+  # Anything else (rc 0, or a failure before that point) is a real failure.
+  if [ "$rc" -eq 0 ] || ! grep -q 'ninja -t graph failed' "$LOG"; then
+    tail -n 40 "$LOG" >&2
+    die "preflight: cargo exited $rc without reaching build.rs's first ninja call (full log: $(mpath "$LOG"))"
+  fi
+  note "stopped at build.rs's first ninja call, as intended ($(( T_BUILT - T_BUILD ))s)"
+elif [ "$rc" -ne 0 ]; then
   tail -n 40 "$LOG" >&2
   die "cargo build exited $rc after $(( T_BUILT - T_BUILD ))s (full log: $(mpath "$LOG"))"
+else
+  note "built in $(( T_BUILT - T_BUILD ))s"
 fi
-note "built in $(( T_BUILT - T_BUILD ))s"
 
 # --- 8. locate what the build produced, and check how ------------------------
-step "outputs"
-outs=()
-for f in "$CT/$TRIPLE/release/build"/v8-*/output "$CT/$TRIPLE/release/build"/v8/*/run/stdout \
-         "$CT/$TRIPLE/release/build"/oam_v8-*/output "$CT/$TRIPLE/release/build"/oam_v8/*/run/stdout; do
-  if [ -f "$f" ] && grep -q '^cargo:rustc-env=GN_OUT_DIR=' "$f"; then outs+=("$f"); fi
-done
-[ "${#outs[@]}" -eq 1 ] || die "expected exactly one v8 build-script output naming GN_OUT_DIR under $CT/$TRIPLE/release/build, found ${#outs[@]}"
-bs_out="${outs[0]}"
-GN_OUT="$(upath "$(tr -d '\r' < "$bs_out" | sed -n 's/^cargo:rustc-env=GN_OUT_DIR=//p' | tail -n1)")"
-BIND="$(upath "$(tr -d '\r' < "$bs_out" | sed -n 's/^cargo:rustc-env=RUSTY_V8_SRC_BINDING_PATH=//p' | tail -n1)")"
-LIB="$GN_OUT/obj/$LIBFILE"
-[ -f "$GN_OUT/args.gn" ] || die "no args.gn in $GN_OUT"
-[ -f "$LIB" ] || die "no $LIBFILE in $GN_OUT/obj"
-[ -f "$BIND" ] || die "the binding the build named ($BIND) does not exist"
-[ "$BIND" = "$GN_OUT/src_binding.rs" ] || problem "the build compiled $(mpath "$BIND"), not gn_out/src_binding.rs -- a binding from outside the source build"
+# The build script's own stdout, from the -vv log (cargo prefixes each line
+# with "[<package> <version>] "); the same text cargo keeps as its output
+# file, but present even when the script stopped (the preflight).
 # grep FILES, never `printf | grep -q`: under pipefail, grep -q exiting on
 # the first match can SIGPIPE the writer and turn a match into a failure.
 bs_txt="$META/bs_out.txt"
-tr -d '\r' < "$bs_out" > "$bs_txt"
+tr -d '\r' < "$LOG" | awk -v p="[$PKG_NAME $VERSION] " 'index($0, p) == 1 { print substr($0, length(p) + 1) }' > "$bs_txt"
+[ -s "$bs_txt" ] || die "no '[$PKG_NAME $VERSION]' build-script lines in $(mpath "$LOG")"
+if [ "$PREFLIGHT" = 1 ]; then
+  step "gn gen output"
+  # build.rs prints "gn gen --root=<src> <gn_out>" just before running it.
+  GN_OUT="$(sed -n 's/^gn gen --root=[^ ]* //p' "$bs_txt" | tail -n1)"
+  [ -n "$GN_OUT" ] || die "the build script printed no 'gn gen' line"
+  GN_OUT="$(upath "$GN_OUT")"
+  [ -f "$GN_OUT/args.gn" ] && [ -f "$GN_OUT/build.ninja" ] || die "gn gen left no args.gn + build.ninja in $(mpath "$GN_OUT")"
+  ! grep -q '^cargo:rustc-env=GN_OUT_DIR=' "$bs_txt" || die "the build script got past its ninja call (it printed GN_OUT_DIR)"
+else
+  step "outputs"
+  outs=()
+  for f in "$CT/$TRIPLE/release/build"/v8-*/output "$CT/$TRIPLE/release/build"/v8/*/run/stdout \
+           "$CT/$TRIPLE/release/build"/oam_v8-*/output "$CT/$TRIPLE/release/build"/oam_v8/*/run/stdout; do
+    if [ -f "$f" ] && grep -q '^cargo:rustc-env=GN_OUT_DIR=' "$f"; then outs+=("$f"); fi
+  done
+  [ "${#outs[@]}" -eq 1 ] || die "expected exactly one v8 build-script output naming GN_OUT_DIR under $CT/$TRIPLE/release/build, found ${#outs[@]}"
+  bs_out="${outs[0]}"
+  GN_OUT="$(upath "$(tr -d '\r' < "$bs_out" | sed -n 's/^cargo:rustc-env=GN_OUT_DIR=//p' | tail -n1)")"
+  BIND="$(upath "$(tr -d '\r' < "$bs_out" | sed -n 's/^cargo:rustc-env=RUSTY_V8_SRC_BINDING_PATH=//p' | tail -n1)")"
+  LIB="$GN_OUT/obj/$LIBFILE"
+  [ -f "$GN_OUT/args.gn" ] || die "no args.gn in $GN_OUT"
+  [ -f "$LIB" ] || die "no $LIBFILE in $GN_OUT/obj"
+  [ -f "$BIND" ] || die "the binding the build named ($BIND) does not exist"
+  [ "$BIND" = "$GN_OUT/src_binding.rs" ] || problem "the build compiled $(mpath "$BIND"), not gn_out/src_binding.rs -- a binding from outside the source build"
+fi
 # The toolchains build.rs used are the ones verified above.
 [ "$(cat "$rt_sentinel" 2>/dev/null || true)" = "$rt_url" ] || problem "tools/rust_toolchain.py replaced the verified Rust toolchain ($(mpath "$rt_sentinel") no longer names $rt_url)"
 grep -q '^third_party/rust-toolchain: already downloaded' "$bs_txt" \
@@ -1412,6 +1638,15 @@ elif grep -q '^Downloading ' "$bs_txt"; then
   problem "update.py downloaded something other than the verified local clang mirror: $(grep -m1 '^Downloading ' "$bs_txt")"
 else
   fact toolchain.clang.unpacked_from "earlier run (stamp matched; incremental)"
+fi
+# build.rs's own install-sysroot.py runs (aarch64 linux) must have found the
+# verified images: "Installing Debian ..." means it replaced one.
+! grep -q '^Installing Debian ' "$bs_txt" \
+  || problem "install-sysroot.py (run by build.rs) re-installed a sysroot: $(grep -m1 '^Installing Debian ' "$bs_txt")"
+# Nothing in the build may have been fetched from Google's hosts: every
+# toolchain byte came from the store (or a recorded store gap) before cargo.
+if grep -Eq '(Downloading|Fetching|curl|urlopen)[^ ]* .*https?://[^ ]*(googleapis|googlesource|appspot)\.com' "$bs_txt"; then
+  problem "the build fetched from a Google host: $(grep -Em1 '(Downloading|Fetching|curl|urlopen)[^ ]* .*https?://[^ ]*(googleapis|googlesource|appspot)\.com' "$bs_txt")"
 fi
 for c in "$clang_dir/bin/clang-cl.exe" "$clang_dir/bin/clang"; do
   if [ -f "$c" ]; then fact toolchain.clang.binary_sha256 "$(sha256_of "$c")"; fact toolchain.clang.binary "$(basename "$c")"; break; fi
@@ -1438,6 +1673,35 @@ for a in host_cpu target_cpu is_debug is_clang use_sysroot use_custom_libcxx sym
 done
 [ -s "$DIST/gn-args.err" ] || rm -f "$DIST/gn-args.err"
 
+if [ "$PREFLIGHT" = 1 ]; then
+  cp "$GN_OUT/args.gn" "$DIST/args.gn"
+  cp "$META/facts.tsv" "$DIST/preflight-facts.tsv"
+  fact_of() { awk -F'\t' -v k="$1" '$1 == k { v = $2 } END { print v }' "$META/facts.tsv"; }
+  step "preflight summary: $TRIPLE v$VERSION (host $HOST_TRIPLE, cross $CROSS)"
+  note "source     $PKG_NAME $VERSION at $HEAD_COMMIT ($REF); ${#SUBS[@]} submodules at their pins; LF on disk; clean"
+  note "patches    ${PATCHED_SUBS[*]:-none} (series applied, trees checked)"
+  note "store      $BLOBS (manifest SHA256SUMS sha256 $(fact_of toolchain.blobs.sha256sums_sha256))"
+  note "gn         $(fact_of toolchain.gn.cipd_package) $(fact_of toolchain.gn.version), zip sha256 $(fact_of toolchain.gn.package_sha256)"
+  note "ninja      $(fact_of toolchain.ninja.cipd_package) $(fact_of toolchain.ninja.version), zip sha256 $(fact_of toolchain.ninja.package_sha256) (verified, not run for the build)"
+  note "clang      $(fact_of toolchain.clang.object), sha256 $(fact_of toolchain.clang.tarball_sha256), unpacked by update.py from the verified local copy"
+  note "rust tc    $(fact_of toolchain.chromium_rust.object), sha256 $(fact_of toolchain.chromium_rust.tarball_sha256)"
+  for sr in $SYSROOTS; do
+    note "sysroot    ${sr%%:*} $(fact_of "toolchain.sysroot.${sr%%:*}.sha256") from $(fact_of "toolchain.sysroot.${sr%%:*}.fetched_from")"
+  done
+  note "rustc      $(fact_of toolchain.rust.rustc) ($RUST_TC), rustfmt $(fact_of toolchain.rustfmt.version)"
+  note "libclang   $(fact_of toolchain.libclang.path) ($(fact_of toolchain.libclang.origin))"
+  note "gn args    target_cpu=$(fact_of gn.effective.target_cpu) host_cpu=$(fact_of gn.effective.host_cpu) is_debug=$(fact_of gn.effective.is_debug) use_custom_libcxx=$(fact_of gn.effective.use_custom_libcxx) use_sysroot=$(fact_of gn.effective.use_sysroot)"
+  note "args.gn    $(mpath "$DIST/args.gn")"
+  note "log        $(mpath "$LOG")"
+  if [ -s "$META/problems.txt" ]; then
+    echo "$PROG: FAIL: preflight $TRIPLE: these checks failed:" >&2
+    sed 's/^/  /' "$META/problems.txt" >&2
+    exit 1
+  fi
+  step "preflight OK: $TRIPLE -- everything up to and including gn gen verified; ninja not run"
+  exit 0
+fi
+
 # --- 9. assets ---------------------------------------------------------------
 gz="$DIST/$ASSET_GZ"
 rm -f "$gz" "$gz.partial" "$DIST/$ASSET_BIND"
@@ -1463,22 +1727,23 @@ fact outputs.binding.size_bytes "$(wc -c < "$DIST/$ASSET_BIND" | tr -d ' ')"
 # The three lines oam's .cargo/rusty_v8-assets.sha256 pins for this triple.
 printf '%s  v%s/%s\n' "$gz_sha" "$VERSION" "$ASSET_GZ" "$raw_sha" "$VERSION" "$ASSET_LIB" \
   "$bind_sha" "$VERSION" "$ASSET_BIND" > "$DIST/rusty_v8-assets.sha256.fragment"
+# The release's SHA256SUMS fragment, in the form v150.89.0 shipped: the .gz,
+# the decompressed lib (not uploaded; what oam hashes after decompressing),
+# the binding. scripts/publish-release.sh concatenates the fragments.
+printf '%s  %s\n' "$gz_sha" "$ASSET_GZ" "$raw_sha" "$ASSET_LIB" "$bind_sha" "$ASSET_BIND" > "$DIST/$ASSET_SUMS"
 
 # --- 10. host class ----------------------------------------------------------
 fact host.os "$OSK"
 case "$OSK" in
   windows)
-    os_arch="$(powershell -NoProfile -Command '[System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture' 2>/dev/null | tr -d '\r' || true)"
     fact host.os_version "$(cmd //c ver 2>/dev/null | tr -d '\r' | sed '/^$/d' || true)"
-    fact host.os_arch "$os_arch"
+    fact host.os_arch "$HOST_CPU"
     fact host.cpu "${PROCESSOR_IDENTIFIER:-}"
     fact host.cpus "${NUMBER_OF_PROCESSORS:-}"
     fact host.memory_bytes "$(powershell -NoProfile -Command '(Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory' 2>/dev/null | tr -d '\r' || true)"
-    case "$os_arch:$TRIPLE" in
-      Arm64:x86_64-*)  fact host.emulation "windows x64 emulation (whole build)" ;;
-      Arm64:aarch64-*) fact host.emulation "windows x64 emulation (gn, clang-cl, GN host tools)" ;;
-      X64:*)           fact host.emulation "none" ;;
-      *)               fact host.emulation "" ;;
+    case "$HOST_CPU" in
+      arm64) fact host.emulation "windows x64 emulation (gn, clang-cl, GN host tools); cargo, rustc, build scripts and ninja native arm64" ;;
+      x64)   fact host.emulation "none" ;;
     esac ;;
   darwin)
     fact host.os_version "macOS $(sw_vers -productVersion) ($(sw_vers -buildVersion))"
@@ -1505,7 +1770,10 @@ esac
 
 # --- 11. smoke: link the ASSETS (not gn_out) and run them --------------------
 smoke_result=skipped
-if [ "${OAM_V8_SKIP_SMOKE:-0}" != 1 ]; then
+if [ "$LIBONLY" = 1 ]; then
+  smoke_result="skipped (lib-only cross build: no $TRIPLE linker or runner on $HOST_TRIPLE)"
+  note "smoke: $smoke_result"
+elif [ "${OAM_V8_SKIP_SMOKE:-0}" != 1 ]; then
   step "smoke: a consumer built from the assets through build.rs's prebuilt path"
   sm="$WORK/smoke/$TRIPLE"
   rm -rf "$sm" "$WORK/smoke-t/$TRIPLE"
@@ -1583,7 +1851,7 @@ note "  $ASSET_GZ          sha256 $gz_sha"
 note "  ($ASSET_LIB        sha256 $raw_sha, not uploaded)"
 note "  $ASSET_BIND        sha256 $bind_sha"
 note "  $ASSET_PROV"
-note "  rusty_v8-assets.sha256.fragment, args.gn, build.log"
+note "  $ASSET_SUMS (for publish-release.sh), rusty_v8-assets.sha256.fragment, args.gn, build.log"
 if [ -s "$META/problems.txt" ]; then
   echo "$PROG: FAIL: $TRIPLE v$VERSION built, but these checks failed (also in $ASSET_PROV build.problems; the release gate refuses it):" >&2
   sed 's/^/  /' "$META/problems.txt" >&2
