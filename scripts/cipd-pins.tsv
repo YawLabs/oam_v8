@@ -1,0 +1,14 @@
+# CIPD instance pins for build-v8.sh: package<TAB>version<TAB>instance_id.
+# The version is the v8/DEPS tag (gn_version / ninja_version); the instance id is
+# base64url(sha256(package zip) + 0x02), checked against the downloaded bytes.
+# Resolved 2026-11-30 from chrome-infra-packages.appspot.com. Re-resolve when v8/DEPS
+# moves; a tag that resolves to another id is refused, not followed.
+gn/gn/windows-amd64	git_revision:3357c4f51b1a9e676378c695dd9c7e9911c35ee6	d-d-Lw176hmSdpNDxoq0MSuBUcWkM_MDAbNl3Y4PhocC
+gn/gn/mac-arm64	git_revision:3357c4f51b1a9e676378c695dd9c7e9911c35ee6	nPM80tJCa7RVmrRhdOwQMerJkZ7SSXEXQye2q0Mx5BUC
+gn/gn/mac-amd64	git_revision:3357c4f51b1a9e676378c695dd9c7e9911c35ee6	u03NQuU6mWX6BnEfYUpt-xgKkPqjdQgmNcU03UEuuOUC
+gn/gn/linux-amd64	git_revision:3357c4f51b1a9e676378c695dd9c7e9911c35ee6	2w75WgzO2nc2UMXt6PDqnK3LCqbHZ-11ME5WIr4hJQQC
+infra/3pp/tools/ninja/windows-arm64	version:3@1.12.1.chromium.4	noKfLTRLqYzcS8qENZ4tjycfB6_2sW8P3RPsY8Kte9IC
+infra/3pp/tools/ninja/windows-amd64	version:3@1.12.1.chromium.4	DPHLG50rjS0Uqf04uYTxfdhTEV22gogLIc7uRekd61AC
+infra/3pp/tools/ninja/mac-arm64	version:3@1.12.1.chromium.4	xem0_6s7Lt77xBhJ_IHxFsjQR7JYkGvswGG-nsrwSv0C
+infra/3pp/tools/ninja/mac-amd64	version:3@1.12.1.chromium.4	mGbmncDR78ysAZaXITtasuAzLcxiloLxNzPgeS6pURkC
+infra/3pp/tools/ninja/linux-amd64	version:3@1.12.1.chromium.4	Px8cwPaaG8_fZ_tsK8dBmx3YEruNDnmvqb-oo1U7UIIC

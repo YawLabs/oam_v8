@@ -1,0 +1,28 @@
+From: oam_v8 <noreply@invalid>
+Subject: [PATCH] vs_toolchain: dbghelp.dll is optional
+
+A static V8 library ships no debugger DLLs. Windows SDK 10.0.26100
+installs without the "Debugging Tools for Windows" feature leave
+Windows Kits/10/Debuggers empty, and _CopyDebugger then aborts gn gen
+("dbghelp.dll not found"), although nothing in the rusty_v8 target
+graph uses the copied DLL. Mark it optional like its two siblings.
+
+Applies to the `build` submodule at tree
+1bf3b4f1de7e5e27e5934b71a0a4f0e819507b39: oam_v8's pin
+b0b840cc6cf2648f15f8a6f7849f983811f843d4 (YawLabs/chromium_build) and
+upstream's 2aeedfc1aae7eca3852cfe921657bc62330baaf9 (denoland) both have
+it. Harmless on non-Windows hosts: the function only runs on Windows.
+---
+diff --git a/vs_toolchain.py b/vs_toolchain.py
+--- a/vs_toolchain.py
++++ b/vs_toolchain.py
+@@ -468,7 +468,8 @@ def _CopyDebugger(target_dir, target_cpu):
+
+   # List of debug files that should be copied, the first element of the tuple is
+   # the name of the file and the second indicates if it's optional.
+-  debug_files = [('dbghelp.dll', False), ('dbgcore.dll', True),
++  # oam_v8: a static V8 lib ships no debugger DLLs; optional here.
++  debug_files = [('dbghelp.dll', True), ('dbgcore.dll', True),
+                  ('symsrv.dll', True)]
+   for debug_file, is_optional in debug_files:
+     full_path = os.path.join(win_sdk_dir, 'Debuggers', target_cpu, debug_file)
