@@ -29,7 +29,8 @@
 #                             Program Files (x86); patch build/0001 (dbghelp
 #                             optional); a short path (subst drive: ninja hit
 #                             MAX_PATH); LF checkout; bindgen loads the host's
-#                             arm64 libclang. SHIPPED v150.89.0.
+#                             arm64 libclang (C:/Program Files/LLVM,
+#                             pinned by sha256). SHIPPED v150.89.0.
 #   x86_64-pc-windows-msvc    the SAME arm64 box, a CROSS build: the arm64
 #                             Rust toolchain with the x86_64-pc-windows-msvc
 #                             target, `--target x86_64-pc-windows-msvc`,
@@ -163,7 +164,8 @@
 # Needs: bash 3.2+ (macOS /bin/bash is fine), git, python3 (with the venv
 # module), curl, gzip, sha256sum or shasum, rustup; Windows: Git Bash,
 # cygpath, vswhere, VS Build Tools with the VC tools for the host and the
-# target, an arm64 LLVM (clang on PATH) for bindgen on an arm64 host; macOS:
+# target, the official arm64 LLVM 22.1.7 installer (C:/Program Files/LLVM:
+# bindgen's pinned libclang) on an arm64 host; macOS:
 # an arm64 Mac, full Xcode selected with xcode-select, and (x86_64 smoke)
 # Rosetta 2; Linux: an x86_64 host for both triples.
 #
@@ -1378,16 +1380,28 @@ note "$rt_obj sha256 $rt_want (unpacked afresh)"
 #                           (the x86_64 container's /usr/include lacks the
 #                           aarch64 bits/ headers: 'bits/wordsize.h' not
 #                           found). Both are v150.89.0's recipe.
-#   windows, arm64 host     the host's (arm64) libclang, from clang on PATH,
-#   (both triples)          as v150.89.0's builds found it: Chromium's Win
-#                           toolchain is x64 only, and the arm64 build script
-#                           cannot load an x64 DLL. Not pinned; recorded
-#                           with its origin and sha256.
+#   windows, arm64 host     the official arm64 LLVM installer's libclang,
+#   (both triples)          C:/Program Files/LLVM/bin/libclang.dll: the one
+#                           v150.89.0's builds loaded (its driver unset
+#                           LIBCLANG_PATH, and clang-sys 1.9.1 searches
+#                           C:/Program Files*/LLVM/lib + the sibling bin,
+#                           never PATH; scoop's llvm-arm64 is not on its
+#                           list). Chromium's Win toolchain is x64 only, and
+#                           the arm64 build script cannot load an x64 DLL.
+#                           Pinned by sha256 (WIN_ARM64_LIBCLANG_SHA256,
+#                           LLVM 22.1.7); any other file is refused unless
+#                           the operator names it (OAM_V8_LIBCLANG_PATH),
+#                           which is then a different binding input.
 #   windows, x64 host       Chromium's Rust toolchain's libclang.dll with
 #                           the resource dir, as on linux (not measured).
 #   macOS (both triples)    the Xcode toolchain's (upstream's choice); the
 #                           x86_64 cross build's bindgen runs on the arm64
 #                           host, so the arm64 slice is the one loaded.
+# The Windows arm64 default: the libclang v150.89.0's two Windows builds
+# loaded (measured 2026-12-01 on the build box: PE32+ ARM64, beside clang
+# 22.1.7 a255c1ed36a1, installed 2026-06-02 before the ship).
+WIN_ARM64_LIBCLANG_SHA256=2a753fb820bdf6f59794bcf3c8f301073d33ae3efcfa8da23028aca01be32b74
+WIN_ARM64_LIBCLANG_LLVM=22.1.7
 step "libclang for bindgen"
 BINDGEN_ARGS=""
 LIBCLANG_ORIGIN=""
@@ -1398,9 +1412,8 @@ else
     linux:*)     LIBCLANG_DIR="$rt_dir/lib"; LIBCLANG_ORIGIN="chromium-rust-toolchain" ;;
     windows:x64) LIBCLANG_DIR="$rt_dir/bin"; LIBCLANG_ORIGIN="chromium-rust-toolchain" ;;
     windows:arm64)
-      c="$(command -v clang 2>/dev/null || true)"
-      [ -n "$c" ] || die "no clang on PATH for bindgen's arm64 libclang (Chromium's Win toolchain is x64 only); install an arm64 LLVM or set OAM_V8_LIBCLANG_PATH"
-      LIBCLANG_DIR="$(dirname "$c")"; LIBCLANG_ORIGIN="host" ;;
+      LIBCLANG_DIR="$(upath 'C:/Program Files/LLVM/bin')"; LIBCLANG_ORIGIN="host-pinned"
+      [ -f "$LIBCLANG_DIR/libclang.dll" ] || die "no $LIBCLANG_DIR/libclang.dll: install the official arm64 LLVM $WIN_ARM64_LIBCLANG_LLVM (the libclang v150.89.0 loaded; Chromium's Win toolchain is x64 only), or set OAM_V8_LIBCLANG_PATH to choose another (a different binding input)" ;;
     darwin:*)
       LIBCLANG_DIR="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib"; LIBCLANG_ORIGIN="xcode" ;;
   esac
@@ -1432,14 +1445,11 @@ else
   [ -n "$libclang_ver" ] || [ "$HOST_OS" != darwin ] || libclang_ver="$(xcrun clang --version | head -n1)"
   case "$LIBCLANG_ORIGIN" in
     xcode) LIBCLANG_ORIGIN="xcode ($(xcodebuild -version | tr '\n' ' ' | sed 's/ *$//'))" ;;
-    host)
-      # scoop records the version it installed next to the app
-      m="$(dirname "$LIBCLANG_DIR")/manifest.json"
-      if [ -f "$m" ]; then
-        LIBCLANG_ORIGIN="host: scoop $(basename "$(dirname "$(dirname "$LIBCLANG_DIR")")") $(sed -n 's/^[[:space:]]*"version":[[:space:]]*"\([^"]*\)".*/\1/p' "$m" | head -n1)"
-      else
-        LIBCLANG_ORIGIN="host (unpinned)"
-      fi ;;
+    host-pinned)
+      got="$(sha256_of "$LIBCLANG_FILE")"
+      [ "$got" = "$WIN_ARM64_LIBCLANG_SHA256" ] \
+        || die "$LIBCLANG_FILE is sha256 $got ($libclang_ver), not the LLVM $WIN_ARM64_LIBCLANG_LLVM libclang v150.89.0 loaded ($WIN_ARM64_LIBCLANG_SHA256); restore that install, or set OAM_V8_LIBCLANG_PATH to choose this one deliberately (a different binding input)"
+      LIBCLANG_ORIGIN="host: LLVM $WIN_ARM64_LIBCLANG_LLVM installer (pinned sha256, v150.89.0's)" ;;
   esac
 fi
 fact toolchain.libclang.origin "$LIBCLANG_ORIGIN"

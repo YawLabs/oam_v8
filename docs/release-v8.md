@@ -78,7 +78,10 @@ all-Rosetta shape died at ninja step 74/2377 (Chromium's `ld64.lld` could not
 parse the macOS 27.2 SDK's `libSystem.tbd`, "unknown architecture
 arm64e.x1"); the cross build keeps every tool native. On Windows, the cross
 build keeps cargo, rustc and the build scripts native arm64, so bindgen loads
-the host's arm64 libclang (Chromium's Win toolchain is x64 only). v8's
+the host's arm64 libclang (Chromium's Win toolchain is x64 only): the
+LLVM 22.1.7 installer's `C:/Program Files/LLVM/bin/libclang.dll`, which is
+what clang-sys found for v150.89.0 (its driver unset `LIBCLANG_PATH`, and
+clang-sys searches `C:/Program Files*/LLVM`, not PATH). v8's
 build.rs sets `target_cpu` only for arm targets, so both pass
 `GN_ARGS='target_cpu="x64"'`, and build-v8.sh records a problem if GN
 resolves any other `target_cpu`.
@@ -134,8 +137,11 @@ What each host needs beyond the checkout:
   module (Debian: `python3-venv`). No LLVM package and no host glib headers.
 * **Windows:** VS Build Tools with the ARM64 and x86.x64 VC tools on an arm64
   host (cargo links the build scripts for arm64; the GN host tools are x64),
-  SDK 10.0.26100, an arm64 LLVM with `clang` on PATH (bindgen's libclang,
-  recorded with its scoop version and sha256), and a short path: the subst
+  SDK 10.0.26100, the official arm64 LLVM 22.1.7 installer in
+  `C:/Program Files/LLVM` (bindgen's libclang: the one v150.89.0 loaded,
+  pinned by sha256 `2a753fb8...`; any other is refused unless named with
+  `OAM_V8_LIBCLANG_PATH`, which makes it a different binding input), and a
+  short path: the subst
   drive (`OAM_V8_SUBST_DRIVE`, default `V`; `none` when `OAM_V8_WORK` is
   already short) because ninja is not long-path aware.
 * **Mac:** an arm64 Mac for both triples, run from a native (not Rosetta)

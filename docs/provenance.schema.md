@@ -101,7 +101,7 @@ A rebuild's manifest has the same schema and is published as
 | `toolchain.clang.object`, `.tarball_sha256`, `.tarball_size_bytes`, `.fetched_from` | the package build.rs unpacked (for the build HOST: `Mac_arm64` for both mac triples), verified against `v8/DEPS` `third_party/llvm-build/Release+Asserts` and the mirror's `SHA256SUMS` before update.py saw it; `object` keeps the upstream `chromium-browser-clang/...` name, `fetched_from` the mirror URL | `v8/DEPS` |
 | `toolchain.blobs.base`, `.sha256sums_sha256` | the toolchain mirror every download came from (default `https://github.com/YawLabs/oam-toolchain-blobs/releases/download`, `OAM_V8_TOOLCHAIN_BLOBS`) and the sha256 of the `manifest/SHA256SUMS` this run checked against | the mirror |
 | `toolchain.clang.binary`, `.binary_sha256`, `.unpacked_from` | the compiler that ran (`clang-cl.exe` on Windows, `clang` elsewhere), and whether this run unpacked it | after the build |
-| `toolchain.libclang.origin` | where bindgen's libclang came from: `chromium-rust-toolchain` (pinned by the tarball hash above), `xcode (<xcodebuild -version>)`, `host: scoop <app> <version>` / `host (unpinned)` (Windows arm64), or `operator (OAM_V8_LIBCLANG_PATH)` | per triple |
+| `toolchain.libclang.origin` | where bindgen's libclang came from: `chromium-rust-toolchain` (pinned by the tarball hash above), `xcode (<xcodebuild -version>)`, `host: LLVM <version> installer (pinned sha256, v150.89.0's)` (Windows arm64; any other file is refused), or `operator (OAM_V8_LIBCLANG_PATH)` | per triple |
 | `toolchain.libclang.path`, `.sha256`, `.clang_version` | the libclang file bindgen loaded (redacted: `$WORK/src/third_party/rust-toolchain/...` for Chromium's), its hash, and the LLVM it is (the clang beside it, or the Chromium revision) | `LIBCLANG_PATH` |
 | `toolchain.libclang.resource_dir` | when the libclang has no clang resource dir beside it (Chromium's): the verified clang package's `lib/clang/<major>` that bindgen got through `-resource-dir` | the clang tarball |
 | `toolchain.gn.*`, `toolchain.ninja.*` | `cipd_package`, `cipd_version` (from `v8/DEPS` vars), `cipd_instance_id` (equal to the pin in `cipd-pins.tsv`, and to the downloaded package's hash), `package_sha256` (the zip, which the instance id encodes and the mirror's `SHA256SUMS` lists as `cipd/<tool>-<platform>-<sha256>.zip`), `binary_sha256`, `version` (`--version`) | `cipd-pins.tsv` + the mirror's `cipd` release (no CIPD API call) |
@@ -332,10 +332,10 @@ URLs are shown re-pointed at the public YawLabs mirrors (newer than
       "version": "gzip 1.14"
     },
     "libclang": {
-      "clang_version": "clang version 21.EXAMPLE",
-      "origin": "host: scoop llvm-arm64 21.EXAMPLE",
-      "path": "$SCOOP/apps/llvm-arm64/current/bin/libclang.dll",
-      "sha256": "EXAMPLE8888888888888888888888888888888888888888888888888888888888"
+      "clang_version": "clang version 22.1.7 (https://github.com/llvm/llvm-project a255c1ed36a1d06f79bd2633ba9f8d900153007c)",
+      "origin": "host: LLVM 22.1.7 installer (pinned sha256, v150.89.0's)",
+      "path": "C:/Program Files/LLVM/bin/libclang.dll",
+      "sha256": "2a753fb820bdf6f59794bcf3c8f301073d33ae3efcfa8da23028aca01be32b74"
     },
     "msvc": {
       "env": "vs2026_install",
